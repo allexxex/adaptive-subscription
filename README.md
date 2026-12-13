@@ -1,12 +1,48 @@
-# Private adaptive rule origin on Cloudflare
+# 自适应订阅网站 0.2.0
 
-One Worker with one SQLite Durable Object serves a single publisher's routing decisions. Keep your existing subscription and selected exit on each device. This origin never needs node credentials. It stores routing domains, ports, path preferences and snapshot metadata. Protect the domain list and both capabilities. GitHub Pages alone cannot implement the authenticated write endpoint.
+把电脑学到的规则同步到其他设备，只在直连和你手选的节点之间分流。每个账号独立保存密钥、周期偏好和当前规则。规则默认长期保留。
 
-## Installation
+## 快速使用
 
-Use the Cloudflare Workers Free plan with SQLite storage. This project does not provision paid resources. Review [plan quotas](https://developers.cloudflare.com/durable-objects/platform/pricing/) and [Worker limits](https://developers.cloudflare.com/workers/platform/limits/) before deploying. Neither a dedicated server nor a custom domain is required.
+1. **设置周期**　登录自己的账号，在「周期偏好」设置电脑上传和客户端拉取周期，点击「保存偏好」。默认分别为 5 分钟、60 分钟。更换账号后单独设置，互不影响。
+2. **上传第一份规则**　在「概览」复制网站基址，点击「导入原机场订阅与获取密钥 →」，再点「验证密码并查看」。把基址和本账号的读写密钥填入电脑发布器，手动发布一次，在「概览」刷新确认版本。电脑端另行启用定时上传，设为与网站一致的周期。
+3. **导入原机场订阅**　打开「规则订阅 → 导入原机场订阅」。Clash 用户粘贴原机场 HTTPS 链接，下载完整 Mihomo 配置，作为新本地配置导入。切到「规则」模式，在「手选代理组」选具体节点。小火箭已有节点时直接点「导入本账号规则」，全局路由选「配置」，在首页手选节点。
+4. **验证同步**　电脑发布新版本后刷新网站，再更新客户端规则并新建连接。检查已学直连目标走 `DIRECT`，受保护的 ChatGPT 域名走手选节点。日常更新沿用同一规则链接。更改拉取周期后需重新导出 Mihomo 配置，小火箭在设备上单独设置更新。
 
-Use Node 26 in the `cloudflare` directory. From a full checkout, run `go -C core mod download` at the repository root to populate the Go cache for the offline interoperability fixture. This is unnecessary for deployment alone.
+**云端不保存原机场地址。** 网页仅在本地生成配置或唤起客户端，机场链接不会发给本站。下载的 YAML 含原机场地址与账号只读凭据，请勿分享。**小火箭仍需真机验证**，包括应用唤起、规则解析、实际出口及 iOS 后台刷新。
+
+## 账号与数据
+
+- **电脑负责学习与上传。** 需要支持 `/v1/rules` 的桌面发布器。网站不测速、不代选节点，也不接收手机流量。
+- **网站只发布规则。** 快照包含目标域名、端口、直连或代理策略、范围标识、版本和摘要。不要上传机场订阅、节点凭据或浏览内容。域名本身能反映访问偏好，部署前请确认接受由所选 Cloudflare 账号托管这些数据。
+- **设备保留自己的节点。** 读链接可下载 Mihomo 的两个规则提供器或 Shadowrocket 的独立配置。需要在设备上手选具体出口。网站无法约束客户端另行配置的自动选择、回退、代理链或 UDP 回退行为。
+- **只接受邀请。** 首次初始化创建唯一管理员 `admin`。成员无法公开注册。管理员可邀请、停用和恢复成员，网页不提供查看其他成员密钥、快照或代为发布的接口。受信任的站点运维者仍掌握部署和存储权限。
+
+## 导入原机场订阅
+
+先在电脑上的发布器完成一次上传，并核对本账号的版本与条数。首次发布前规则链接返回 `404`，可先配置发布器。网站生成私有规则地址，原机场继续托管节点。
+
+### Clash / Mihomo
+
+1. 登录后进入「规则订阅 → 导入原机场订阅」，粘贴机场提供的 HTTPS 地址。请使用当前版本 Mihomo 支持的 [代理集合格式](https://wiki.metacubex.one/config/proxy-providers/content/)，例如含 `proxies` 的 YAML、节点 URI 列表或其 Base64 编码。需要额外请求头或专用客户端的订阅可能无法直接使用。
+2. 节点更新默认 1440 分钟。规则拉取周期使用「周期偏好」里的数值，默认 60 分钟。点击「下载完整 Mihomo 配置」，按提示验证当前密码，保存 `adaptive-mihomo.yaml`。浏览器只在本页内存中处理原地址，不向站点发送或在浏览器存储中保存。链接输入框在切至后台、离开本页或隐藏密钥时清空。
+3. 备份旧配置，在客户端新建**本地配置**，导入整个文件。使用规则模式，在 `手选代理组` 选择一个具体节点。首次选定前或已选节点消失后，请重新确认选择。配置把 `REJECT` 放在选择列表首位，避免缺少选择时默认改用机场的第一个节点。完整文件关闭 Mihomo 核心的选组缓存，防止套用其他配置下的同名选择。重启与重载后可能需要再次手选。部分图形客户端有独立选择记忆，每次导入后应核对实际出口。文件不创建测速或故障转移组，不启用 TUN、系统代理或管理端口。
+4. [原节点提供器](https://wiki.metacubex.one/config/proxy-providers/) 和 [两个规则提供器](https://wiki.metacubex.one/config/rule-providers/) 由客户端按各自周期从原地址直连下载。确认三个提供器均可更新。ChatGPT 等保护规则优先，然后按账号代理规则、直连规则、手选出口依次匹配。日常规则变化无需重新生成文件。更换链接、轮换读取密钥或改变拉取周期时重新导出。
+5. 文件包含**原机场凭据和只读规则地址**，请勿上传到其他服务，勿把它作为网站登录凭据或分享给他人。客户端本地配置、缓存和日志也应妥善保管。完整配置只引用节点，不合并旧分组、脚本、固定线路或 DNS。必须保留原策略时可选下方的手动合并方式。
+
+### Shadowrocket
+
+已有机场节点时直接保留。需要新增时，在 iPhone 上粘贴机场提供的 Shadowrocket 兼容地址，点「导入机场节点」。再点「导入本账号规则」，确认启用远程配置。两个按钮分别调用 [Shadowrocket 的节点和配置导入入口](https://github.com/LOWERTOP/Shadowrocket/wiki)。若未唤起应用，在首页「＋ → Subscribe」保存原地址，再通过「配置 → ＋」添加本站 `shadow.conf`。不要把配置链接填到机场节点订阅中。
+
+将全局路由设为「配置」，在首页明确选择一个具体节点，关闭自动切换、回退与代理链。订阅更新和配置更新在小火箭中分开设置。社区指南列出的配置后台更新间隔为 1 到 7 天，以实际版本为准，[iOS 不保证在指定时刻运行](https://developer.apple.com/documentation/backgroundtasks/bgtaskrequest/earliestbegindate?language=objc)。先手动更新配置并新建连接，看是否按预期命中直连或手选代理。手机端的解析、唤起与定时更新仍需真机确认。
+
+## 已有站点先看这里
+
+若原站点已使用 `RULE_READ_TOKEN` 与 `RULE_WRITE_TOKEN`，请按[从单账号版本升级](#从单账号版本升级)操作。不要套用全新部署的密钥配置。请保留原站点地址、Cloudflare 账号和 Worker 名称。
+
+## 本地运行
+
+在仓库根目录使用 Node.js 24 和 npm。默认测试不需要 Cloudflare 登录、Go 工具链或相邻项目。
 
 ```sh
 npm ci --ignore-scripts
@@ -14,29 +50,74 @@ npm run check
 npm test
 ```
 
-The tests start isolated local Wrangler processes with temporary credentials and SQLite state. Set `CVA_TEST_CORE` to an absolute path to this edition's compiled core to exercise its real publisher. A Worker-only download can run `node --test test/origin.test.mjs` without the Go repository.
+`npm run check` 仅用 Wrangler 做本地打包预演，输出到 `.wrangler/check`。`npm test` 串行运行测试，使用合成规则、临时凭据和本地 SQLite 状态。GitHub Actions 只安装依赖、预演打包并运行本地测试，不含生产凭据和发布步骤。可选的桌面、Go 互操作检查见 [SOURCE.md](SOURCE.md)。
 
-## Private deployment
+手动体验时，在根目录创建仅本地使用的 `.dev.vars`。用两个独立随机值替换下面的占位符，每个值均为 64 位小写十六进制字符串。可在私有终端分别运行两次 `openssl rand -hex 32`。本地与生产使用不同的值。
 
-1. Choose a unique name in `wrangler.jsonc` before the first deployment. Use the same name, account, binding, migration and object ID on updates. Renaming the Worker can create a separate empty namespace.
-2. Authorize Wrangler on your machine using `npx wrangler login`. Select the intended account. If necessary set `CLOUDFLARE_ACCOUNT_ID` privately in the shell.
-3. Generate two different random 32-byte secrets, for example by running `openssl rand -hex 32` twice in a private terminal. Put them in a private JSON object with string keys `RULE_WRITE_TOKEN` and `RULE_READ_TOKEN`. Each accepts 32–256 ASCII letters, digits, underscores or hyphens. Keep the file outside this checkout, restrict it to your user and never serve its directory. See [Cloudflare secret bindings](https://developers.cloudflare.com/workers/configuration/secrets/).
-4. Run `npm run deploy -- --secrets-file /absolute/private/path/keys.json`. Use a private local path, never inline secrets. A later `npm run deploy` preserves configured secrets. Missing or invalid bindings return 503. Use the HTTPS workers.dev hostname printed by Wrangler or a dedicated custom hostname at the URL root. The Worker derives the update URL from the actual request origin. No PUBLIC_BASE_URL setting is required. Use only hostnames you control. Disable any logging of URL paths, headers and bodies, and avoid cache rules overriding no-store.
-5. Open the learning desktop's private `rule-publisher/admin.url`. Select the scope, enter the HTTPS base URL and both credentials, save and publish. Start with one synthetic exact domain. Confirm that changing DIRECT to PROXY removes it from the direct provider and updates the proxy and phone files. Withdraw and refresh all clients to remove the test exception. Scheduled upload is opt-in. The desktop uploader uses its own product User-Agent.
-6. Import the generated links from the client tab. Never distribute the write key. Treat read URLs as passwords. Rotating the read token changes those URLs; update every client. Revoking publishes a complete snapshot with only protected defaults. It cannot erase cached rules from disconnected clients or historical provider backups.
+```dotenv
+RULE_MASTER_KEY=<本地主密钥>
+RULE_BOOTSTRAP_TOKEN=<本地初始化口令>
+```
 
-For local manual testing, place two temporary KEY=value lines in `.dev.vars` using the two secret names above and run `npm run dev`. Use only synthetic domains. Wrangler's development console may display paths, so never test with production credentials. The desktop includes an independent built-in loopback test origin. Its UI accepts HTTPS for a remote site.
+运行 `npm run dev`，访问 Wrangler 显示的 `http://127.0.0.1:端口/`。输入初始化口令并设置管理员密码。浏览器和本地开发日志可能保存访问路径，测试时只使用虚构数据。重启会复用本地状态，已初始化的站点请直接登录。需要全新环境时使用新的测试目录。
 
-## Protocol and operational limits
+## 在自己的 Cloudflare 账号部署
 
-- Authenticated GET and PUT at `/v1/rules` use Bearer write authorization. A paired read-token SHA-256 hash is returned in `X-Read-Hash` even for the initial authenticated 404. PUT returns 204 after a complete commit. A stale or conflicting version returns 409. Identical resubmission is idempotent. Arbitrary increasing Go uint64 values, including jumps, use BigInt and decimal SQLite TEXT.
-- Private GET and HEAD at `/s/<read-token>/direct.yaml`, `/s/<read-token>/proxy.yaml` and `/s/<read-token>/shadow.conf` expose a strong content ETag. Conditional requests can return 304. Only the Shadowrocket file contains its own read URL. The template is stored without credentials and filled on read.
-- One synchronous transaction compares versions and replaces the canonical snapshot and all rendered chunks. Failed validation leaves prior content intact. The active version has no scheduled expiry. Separate downloads are independent; refresh both Mihomo providers after a correction. Use the proxy provider first. TCP rules keep exact host and port. The four protected suffixes always use PROXY in these exports.
-- The protocol caps uploads at 8 MiB and 20,000 rules. Actual service capacity depends on Cloudflare CPU, request and storage quotas. Offline maximum-size fixtures do not certify throughput on the Free tier. If necessary use the standalone Go origin. An exhausted quota can prevent reads or writes. Monitor the desktop's upload status.
-- Consumers do not learn locally. Reassess direct exceptions when changing networks. Shadowrocket background scheduling and physical iOS operation require on-device testing. This service has no multi-user isolation. Use a separate deployment and separate credentials for each independent publisher.
+1. 新站点在 [wrangler.jsonc](wrangler.jsonc) 中选定一个未占用的 Worker 名称。默认名称是 `cva-rule-origin`。保留两个 SQLite 类、绑定、迁移顺序、兼容标志和静态资源规则。若已有同名站点，先确认归属和用途。
+2. 运行 `npx wrangler login` 授权，使用 `npx wrangler whoami` 核对账号。多账号时可在本机终端设置 `CLOUDFLARE_ACCOUNT_ID`。部署前检查 [Workers 限制](https://developers.cloudflare.com/workers/platform/limits/) 和 [Durable Objects 计费与额度](https://developers.cloudflare.com/durable-objects/platform/pricing/)。请按实际用量核对密码校验、较大快照和客户端刷新开销。
+3. 在仓库之外建一个仅自己可读的私有文件，例如 `site.env`。按上面的两行格式设置新的 `RULE_MASTER_KEY` 和 `RULE_BOOTSTRAP_TOKEN`，各用 32 个随机字节转为 64 位小写十六进制，且彼此不同。**安全备份主密钥并长期保持不变。** 账号标识校验和账号读写密钥依赖它，直接更换可能让已有账号无法访问。
+4. 在仓库根目录手动运行以下命令，替换文件路径。只传文件路径，不把密钥写在命令行。不要将私有文件、生产数据、下载地址、控制台截图或 `.wrangler` 提交到 Git。也不要把秘密写在 `wrangler.jsonc`、前端资源或 CI 中。参见 [Cloudflare Secrets](https://developers.cloudflare.com/workers/configuration/secrets/)。
 
-The application, modified core, Go reference implementation, test fixtures and licenses are in the corresponding release source archive. No API credentials or runtime snapshots are required in source control.
+   ```sh
+   npm run deploy -- --secrets-file "/absolute/private/path/site.env"
+   ```
+5. 访问部署输出的 HTTPS 根地址。使用自己控制的专用主机名，网址不带子路径。链接来自当前请求的站点地址。禁用路径、请求头和正文日志，不要让缓存规则覆盖 `no-store`。通过首页的初始化入口设置 `admin` 密码。验证退出和重新登录后，可在 Cloudflare 删除 `RULE_BOOTSTRAP_TOKEN`，同时从以后的部署文件移除。初始化只允许一次，重新设置该口令无法重置管理员密码。
+6. 管理员为成员指定用户名，私下交付用户名和一次性邀请码。成员在站点激活并设置自己的密码。邀请码有效期 24 小时，重新邀请待激活的同名账号会替换旧码。停用会清除会话、作废未使用邀请并拒绝读写。恢复已激活账号后，原读写密钥可再次使用，需要重新登录。恢复未激活账号后请重新邀请。
 
-## TODO
+## 从单账号版本升级
 
-- [ ] Multi-user isolation on a shared site. Give each user independent read and write credentials, a separate rule namespace and version history, and permissions that prevent cross-user reads, writes and revocations. This release supports one publisher per deployment.
+1. 暂停原发布器的定时上传。备份原部署配置、原始两枚读写密钥、可恢复的站点数据和最近一次已知正常的规则快照。记录版本与规则数。先用隔离测试站点演练，有空快照时也要核对版本。
+2. 在原账号、原 Worker 上升级。保留 `RULE_ORIGIN`、`RuleOrigin`、`v1` 迁移和对象名 `adaptive-rules-v1`。新增的 `v2` 创建 `AccountDirectory`。管理员继续使用原对象，已有快照和版本无需重编。旧快照的上传时间可能暂时为空。
+3. 部署私有文件须**完整保留**原 `RULE_READ_TOKEN` 与 `RULE_WRITE_TOKEN` 的值，并添加两个全新、彼此独立的 `RULE_MASTER_KEY` 和 `RULE_BOOTSTRAP_TOKEN`。旧密钥须互异，长度为 32～256 位，仅含英文字母、数字、下划线或短横线。四个值不得复用。使用上一节的部署命令，保持原 HTTPS 地址。
+4. 用原订阅验证读取，再初始化 `admin`，核对版本、范围与规则数。原读写密钥在初始化前后继续有效。已有快照但缺少有效旧密钥对时，初始化会被拒绝。请恢复旧值，避免新建空站点掩盖故障。
+5. 旧密钥不要求立即轮换。如需切换，在管理员自己的密钥页重新输入密码，按读、写或两者轮换。轮换立即撤销对应旧值。读密钥变化时更新所有设备的读链接和发布器中的读密钥。写密钥变化时更新发布器的写密钥。只要有一项仍使用旧值，必须同时保留两个旧 Secret。两项均已轮换且验证新配置有效后，才能移除两项旧 Secret。确认一次完整上传与下载后再恢复定时上传。
+
+**回退注意事项。** 回退 Worker 代码无法同步回退 SQLite 数据、账号状态和已发出的订阅。旧版本不了解成员、停用和密钥轮换，重新绑定旧 Secret 可能让已撤销的旧密钥恢复访问。迁移后优先使用兼容现有数据的修复版本。确需恢复时先暂停写入，在隔离环境按同一时间点核对代码、数据、绑定和密钥，再验证新旧链接及权限。不要删除命名空间或改写已应用的迁移来尝试回退。
+
+## 发布和接入
+
+1. 用自己的账号登录，重新输入当前密码查看读写密钥。读链接等同于读密钥，拿到其中一个链接的人也可访问该账号的其他规则文件。写密钥允许读取和替换完整快照，只交给自己的桌面发布器。
+2. 在兼容的桌面发布器中选择学习范围，填写网站 HTTPS 根地址和本账号的两枚密钥，先手动发布。使用带 `rule-publisher/admin.url` 的桌面版时，从该私有快捷方式打开发布器。每个账号只有一份当前快照，切换范围会整体替换前一份。建议每个独立发布源各用一个账号。
+3. **Mihomo 手动合并（可选）** 若须保留旧规则，请使用网页中的「Mihomo 接入示例」片段。把 `手选代理组` 换成实际出口。保留手动规则在前，先匹配代理提供器，再匹配直连提供器，最后用手选出口兜底。避免重复的顶层 `rules`、`rule-providers` 或提前匹配的 `MATCH`。纠错后刷新两个提供器，两次下载各自独立。
+4. **Shadowrocket** 先备份当前配置。将 `shadow.conf` 链接添加到「配置」，启用该独立配置，全局路由选「配置」。在首页选具体服务器，关闭回退、自动选组和代理链，检查客户端的 UDP 策略。配置不会合并旧的脚本、过滤或 DNS 设置。更新周期在手机上单独设置，后台调度及规则解析需用真机验证。
+5. **验收** 用一个合成测试域名和指定 TCP 端口上传 `DIRECT`，检查直连文件和手机配置。再以更高版本改为 `PROXY`，刷新两个文件和手机配置，确认原直连例外消失。用真实设备新建连接查请求记录，验证未学习目标和受保护域名使用手选节点。站点没有远程切换手机节点的能力。
+6. **撤回** 先关闭电脑定时上传，再在网站撤回当前版本。站点用下一版本发布仅含保护与默认策略的快照。写密钥依然有效，之后的合法上传能重新发布。让每台设备刷新或切回原配置。离线副本不会被远程删除。
+
+## 周期与访问限制
+
+| 设置 | 默认值或上限 | 生效位置 |
+| --- | --- | --- |
+| 电脑上传周期 | 默认 5 分钟，整数 1～10,080 分钟 | 站点只保存偏好，需在电脑手动设为相同值并启用 |
+| 客户端拉取周期 | 默认 60 分钟，整数 1～43,200 分钟 | 新生成的 Mihomo 文件与示例换算成秒。已有配置需另改 |
+| 原机场更新 | 默认 1440 分钟，整数 1～43,200 分钟 | 仅写入本次下载的完整 Mihomo 文件，不保存到账号 |
+| 账号 | 用户名 3～32 位，小写字母开头，其余可用小写字母、数字、`_`、`-` | `admin` 保留。密码 14～128 个字符，最多 256 字节 UTF-8，保留首尾空格，不可全为空白 |
+| 登录会话 | 最多 8 个，每个 12 小时 | 更改密码会注销所有会话，并不会替换设备的读写密钥 |
+| 失败保护 | 10 分钟窗口内累计 6 次验证失败后锁定 10 分钟 | 账号验证与敏感操作共享失败计数。遇到 `429`，按 `Retry-After` 等待 |
+| 每来源 IP 每动作 60 秒窗口 | 初始化 10 次、登录 20 次、激活 20 次、查看密钥 40 次、轮换 25 次、改密码 12 次、邀请 24 次 | 同一公网 IP 下的设备共享对应限制 |
+| 单次完整快照 | 最大 8 MiB，最多 20,000 条 | 平台的 CPU、请求和存储额度可能先达到上限 |
+
+网站没有定时任务。当前快照持续保留，直到被更高版本覆盖或撤回。电脑离线或客户端延迟刷新时，设备可能仍在用旧规则。换网络后请复核直连例外。
+
+## 协议速查
+
+| 路径 | 认证与用途 |
+| --- | --- |
+| `GET /v1/rules`、`PUT /v1/rules` | `Authorization: Bearer <写密钥>`。返回 `X-Read-Hash` 用于核对读密钥。首次未上传的已认证 GET 可返回 `404` |
+| `GET /s/<读密钥>/direct.yaml`、`proxy.yaml`、`shadow.conf` | 同一路径前缀，支持 HEAD 和条件下载。`304` 表示内容未变 |
+| `/api/*` | 同源网页账号接口。POST 使用 JSON，已登录操作需要当前会话的 CSRF 标记。与发布器鉴权分开 |
+
+发布成功返回 `204`。版本使用正整数 uint64，可跳号。相同版本和摘要重复提交幂等，旧版本或同版本冲突返回 `409`。遇到冲突先重新读取并核对当前快照。不要随意写入 uint64 上限，到达上限将无法继续递增或撤回。单次提交原子替换当前快照和三个文件，校验失败保留上一份。
+
+学习例外只匹配精确域名、目标端口与 TCP。`chatgpt.com`、`openai.com`、`oaistatic.com`、`oaiusercontent.com` 及其子域优先走代理。Shadowrocket 最后一条为 `FINAL,PROXY`。规则文件不提供节点列表。
+
+项目许可、来源和测试样本见 [SOURCE.md](SOURCE.md) 与 [LICENSE](LICENSE)。

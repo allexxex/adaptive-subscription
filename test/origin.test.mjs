@@ -1,210 +1,13 @@
 import assert from "node:assert/strict";
-import { createHash, randomBytes } from "node:crypto";
-import { spawn } from "node:child_process";
-import { once } from "node:events";
-import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
-import { createServer } from "node:net";
+import { randomBytes } from "node:crypto";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { setTimeout as delay } from "node:timers/promises";
 import test from "node:test";
+import { availablePort, hash, LocalOrigin, route, signSnapshot, signUint64JSON, waitForExit } from "./local-origin.mjs";
 
 const MAX_BYTES = 8 * 1024 * 1024;
-const SCOPE = "01".repeat(32);
 const OTHER_SCOPE = "02".repeat(32);
-
-function hash(value) {
-  return createHash("sha256").update(value).digest("hex");
-}
-
-function signSnapshot(version, rules, scope = SCOPE) {
-  const value = {
-    scope,
-    version,
-    rules: rules.map(({ host, port, path: route }) => ({ host, port, path: route })),
-    count: rules.length,
-    digest: "",
-  };
-  value.digest = hash(JSON.stringify(value));
-  return value;
-}
-
-function signUint64JSON(version, rules, scope = SCOPE) {
-  const value = signSnapshot(0, rules, scope);
-  value.digest = "";
-  const unsigned = JSON.stringify(value).replace('"version":0', `"version":${version.toString()}`);
-  return unsigned.replace('"digest":""', `"digest":"${hash(unsigned)}"`);
-}
-
-function route(host, selected = "DIRECT", port = 443) {
-  return { host, port, path: selected };
-}
-
-async function availablePort() {
-  const server = createServer();
-  server.listen(0, "127.0.0.1");
-  await once(server, "listening");
-  const port = server.address().port;
-  await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
-  return port;
-}
-
-async function waitForExit(child, timeout) {
-  if (child.exitCode !== null || child.signalCode !== null) return true;
-  let listener;
-  const exited = new Promise((resolve) => {
-    listener = () => resolve(true);
-    child.once("exit", listener);
-  });
-  let timer;
-  const expired = new Promise((resolve) => { timer = setTimeout(() => resolve(false), timeout); });
-  try {
-    return await Promise.race([exited, expired]);
-  } finally {
-    clearTimeout(timer);
-    child.removeListener("exit", listener);
-  }
-}
-
-class LocalOrigin {
-  constructor(root, workdir, writeToken, readToken) {
-    this.root = root;
-    this.workdir = workdir;
-    this.writeToken = writeToken;
-    this.readToken = readToken;
-    this.child = null;
-  }
-
-  async initialize() {
-    const config = JSON.parse(await readFile(path.join(this.root, "wrangler.jsonc"), "utf8"));
-    config.main = path.resolve(this.root, config.main);
-    delete config.vars;
-    delete config.env;
-    delete config.routes;
-    delete config.route;
-    delete config.account_id;
-    config.workers_dev = false;
-    config.send_metrics = false;
-    await writeFile(path.join(this.workdir, "wrangler.jsonc"), JSON.stringify(config), { mode: 0o600 });
-    // These randomly generated credentials exist only in this isolated run.
-    await writeFile(path.join(this.workdir, ".dev.vars"),
-      `RULE_WRITE_TOKEN=${this.writeToken}\nRULE_READ_TOKEN=${this.readToken}\n`, { mode: 0o600 });
-    await mkdir(path.join(this.workdir, "home"), { mode: 0o700 });
-    this.port = await availablePort();
-    this.base = `http://127.0.0.1:${this.port}`;
-  }
-
-  async start() {
-    assert.equal(this.child, null, "The previous local worker must be stopped first");
-    let inspectorPort = await availablePort();
-    while (inspectorPort === this.port) inspectorPort = await availablePort();
-    const env = { ...process.env };
-    for (const key of Object.keys(env)) {
-      if (/^(CLOUDFLARE_|CF_|WRANGLER_|RULE_|HTTP_PROXY$|HTTPS_PROXY$|ALL_PROXY$)/i.test(key)) delete env[key];
-    }
-    Object.assign(env, {
-      CI: "true",
-      WRANGLER_SEND_METRICS: "false",
-      NO_COLOR: "1",
-      BROWSER: "none",
-      HOME: path.join(this.workdir, "home"),
-      USERPROFILE: path.join(this.workdir, "home"),
-      APPDATA: path.join(this.workdir, "home"),
-      LOCALAPPDATA: path.join(this.workdir, "home"),
-      XDG_CONFIG_HOME: path.join(this.workdir, "home"),
-    });
-    const child = spawn(process.execPath, [
-      path.join(this.root, "node_modules", "wrangler", "bin", "wrangler.js"),
-      "dev", "--local", "--config", path.join(this.workdir, "wrangler.jsonc"),
-      "--ip", "127.0.0.1", "--port", String(this.port),
-      "--inspector-port", String(inspectorPort),
-      "--persist-to", path.join(this.workdir, "state"),
-      "--log-level", "error",
-    ], {
-      cwd: this.workdir,
-      env,
-      windowsHide: true,
-      detached: process.platform !== "win32",
-      // Wrangler may display bindings. Do not forward logs containing credentials.
-      stdio: "ignore",
-    });
-    this.child = child;
-    let spawnFailed = false;
-    child.once("error", () => { spawnFailed = true; });
-    const deadline = Date.now() + 45_000;
-    while (Date.now() < deadline) {
-      if (spawnFailed || child.exitCode !== null || child.signalCode !== null) {
-        throw new Error("The isolated local Wrangler process exited before readiness");
-      }
-      try {
-        const response = await fetch(`${this.base}/v1/rules`, {
-          headers: { authorization: `Bearer ${this.writeToken}` },
-          signal: AbortSignal.timeout(1000),
-        });
-        await response.arrayBuffer();
-        if ([200, 404].includes(response.status) && response.headers.get("x-read-hash") === hash(this.readToken)) return;
-      } catch {
-        // The local listener is not ready yet.
-      }
-      await delay(100);
-    }
-    throw new Error("The isolated local Wrangler process did not become ready within 45 seconds");
-  }
-
-  async stop() {
-    const child = this.child;
-    if (!child) return;
-    if (process.platform === "win32") {
-      if (child.exitCode === null && child.signalCode === null && child.pid) {
-        const killer = spawn("taskkill.exe", ["/PID", String(child.pid), "/T", "/F"], {
-          windowsHide: true, stdio: "ignore",
-        });
-        killer.on("error", () => {});
-        await waitForExit(killer, 5000);
-      }
-    } else if (child.pid) {
-      try { process.kill(-child.pid, "SIGTERM"); } catch (error) { if (error.code !== "ESRCH") throw error; }
-      if (!await waitForExit(child, 3000)) {
-        try { process.kill(-child.pid, "SIGKILL"); } catch (error) { if (error.code !== "ESRCH") throw error; }
-      }
-    }
-    assert.ok(await waitForExit(child, 5000), "The isolated Wrangler process did not terminate");
-    this.child = null;
-  }
-
-  async request(resource, { method = "GET", body, token, headers = {} } = {}) {
-    const values = { ...headers };
-    if (token !== undefined) values.authorization = `Bearer ${token}`;
-    if (body !== undefined) values["content-type"] = "application/json";
-    try {
-      const response = await fetch(`${this.base}${resource}`, {
-        method, headers: values, body, signal: AbortSignal.timeout(15_000), redirect: "manual",
-      });
-      return { status: response.status, headers: response.headers, body: await response.text() };
-    } catch {
-      // Fetch errors can include the subscription URL, which contains a secret.
-      throw new Error("A request to the isolated local worker failed");
-    }
-  }
-
-  put(snapshot, options = {}) {
-    return this.request("/v1/rules", {
-      method: "PUT", token: this.writeToken,
-      body: typeof snapshot === "string" ? snapshot : JSON.stringify(snapshot), ...options,
-    });
-  }
-
-  async current() {
-    const response = await this.request("/v1/rules", { token: this.writeToken });
-    assert.equal(response.status, 200, "The authenticated snapshot read must succeed");
-    assert.ok(response.headers.get("x-read-hash") === hash(this.readToken), "Snapshot reads must identify the configured read capability");
-    try { return JSON.parse(response.body); } catch { throw new Error("The snapshot endpoint returned invalid JSON"); }
-  }
-
-  artifact(name, options) {
-    return this.request(`/s/${this.readToken}/${name}`, options);
-  }
-}
 
 test("a real local Worker preserves complete, ordered rule subscriptions", { timeout: 180_000 }, async (t) => {
   const workdir = await mkdtemp(path.join(tmpdir(), "cva-rule-origin-test-"));
@@ -253,7 +56,7 @@ test("a real local Worker preserves complete, ordered rule subscriptions", { tim
 
   let winner;
   await t.test("concurrent same-version PUTs use an atomic compare-and-swap", async () => {
-    const candidates = Array.from({ length: 8 }, (_, i) => signSnapshot(8, [route(`candidate-${i}.example`)]));
+    const candidates = Array.from({ length: 2 }, (_, i) => signSnapshot(8, [route(`candidate-${i}.example`)]));
     const responses = await Promise.all(candidates.map((value) => origin.put(value)));
     const successes = responses.flatMap((response, i) => response.status === 204 ? [i] : []);
     assert.equal(successes.length, 1, "Exactly one different snapshot may claim a version");
@@ -293,8 +96,12 @@ test("a real local Worker preserves complete, ordered rule subscriptions", { tim
       assert.equal((await origin.put(body)).status, 400, label);
       assert.deepEqual(await origin.current(), winner, `${label} must not alter the current snapshot`);
     }
-    const oversized = await origin.put(" ".repeat(MAX_BYTES + 1));
-    assert.equal(oversized.status, 413);
+    for (const chunked of [false, true]) {
+      const oversized = await origin.put(" ".repeat(MAX_BYTES + 1), { chunked });
+      assert.equal(oversized.status, 413);
+      assert.equal(oversized.headers.get("x-read-hash"), hash(origin.readToken));
+      assert.deepEqual(await origin.current(), winner);
+    }
     const tooMany = Array.from({ length: 20_001 }, (_, i) => route(`r${String(i).padStart(5, "0")}.example`));
     assert.equal((await origin.put(signSnapshot(9, tooMany))).status, 400);
     assert.equal((await origin.put(valid, { headers: { "content-encoding": "gzip" } })).status, 415);

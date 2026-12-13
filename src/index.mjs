@@ -1,160 +1,110 @@
-import { DurableObject } from 'cloudflare:workers'
-import { canonical, MAX_SNAPSHOT_BYTES, render, sha256, validateSnapshot } from './protocol.mjs'
+import { assets } from './assets.mjs'
+import { ADMIN, accountObject, badInput, bodyText, directory, error, forbidden, hasMaster, hash,
+  legacyPair, limited, sessionOf, tokenOwner, unauthorized, unavailable, usernamePattern } from './security.mjs'
 
-const ORIGIN_ID = 'adaptive-rules-v1'
-const CHUNK_SIZE = 256 * 1024
-const PRIVATE_SLOT = 'https://subscription.invalid/s/' + '_'.repeat(32) + '/shadow.conf'
-const tokenFormat = /^[a-zA-Z0-9_-]{32,256}$/
-const encoder = new TextEncoder()
+export { RuleOrigin } from './account.mjs'
+export { AccountDirectory } from './directory.mjs'
 
-function sameSecret(actual, expected) {
-  if (actual.length !== expected.length || !tokenFormat.test(actual)) return false
-  return crypto.subtle.timingSafeEqual(encoder.encode(actual), encoder.encode(expected))
-}
+const permitted = new Set(['session', 'bootstrap', 'login', 'accept', 'me', 'logout', 'settings', 'keys',
+  'rotate', 'password', 'revoke', 'users', 'invite', 'access'])
+const unauthenticated = new Set(['bootstrap', 'login', 'accept'])
+const readOnly = new Set(['session', 'me', 'users'])
+const limits = new Map([['login', 20], ['bootstrap', 10], ['accept', 20], ['keys', 40], ['rotate', 25], ['password', 12], ['invite', 24]])
+const missing = () => new Response(null, { status: 404 })
 
-function result(status, headers = {}) {
-  return new Response(null, { status, headers })
-}
-
-async function readPayload(request) {
-  if (!request.body) return ''
-  const reader = request.body.getReader()
-  const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
-  let bytes = 0
-  const parts = []
-  while (true) {
-    const { done, value } = await reader.read()
-    if (done) break
-    bytes += value.byteLength
-    if (bytes > MAX_SNAPSHOT_BYTES) {
-      await reader.cancel()
-      return null
+async function web(request, env, url) {
+  const action = url.pathname.slice(5)
+  if (!permitted.has(action)) return missing()
+  if (request.method !== (readOnly.has(action) ? 'GET' : 'POST')) return error(405, '请求方法不支持')
+  const origin = request.headers.get('Origin')
+  if ((origin || request.method === 'POST') && origin !== url.origin) return forbidden()
+  const site = request.headers.get('Sec-Fetch-Site')
+  if (site && site !== 'same-origin' && site !== 'none') return forbidden()
+  if (!hasMaster(env)) return unavailable()
+  let b = { after: url.searchParams.get('after') || '' }
+  if (request.method === 'POST') {
+    if (request.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase() !== 'application/json') {
+      return error(415, '请发送 JSON 请求')
     }
-    parts.push(decoder.decode(value, { stream: true }))
-  }
-  parts.push(decoder.decode())
-  return parts.join('')
-}
-
-// Only this binding can reach the object. Both credentials stay outside
-// request URLs forwarded to the object and outside its SQLite storage.
-export class RuleOrigin extends DurableObject {
-  constructor(ctx, env) {
-    super(ctx, env)
-    this.sql = ctx.storage.sql
-    this.sql.exec('CREATE TABLE IF NOT EXISTS head (id INTEGER PRIMARY KEY CHECK(id = 1), version TEXT NOT NULL, digest TEXT NOT NULL)')
-    this.sql.exec('CREATE TABLE IF NOT EXISTS files (name TEXT NOT NULL, part INTEGER NOT NULL, content TEXT NOT NULL, PRIMARY KEY(name, part))')
-  }
-
-  async put(request) {
-    let next
-    let files
     try {
-      const text = await readPayload(request)
-      if (text === null) return result(413)
-      next = await validateSnapshot(text)
-      files = render(next, 'https://subscription.invalid', '_'.repeat(32))
-      if (!files['shadow.conf'].includes(PRIVATE_SLOT)) return result(500)
-      files.snapshot = canonical(next)
-    } catch {
-      return result(400)
-    }
-
-    // Validation can yield. Compare within the same synchronous SQL transaction
-    // that changes every artifact. SQLite signed integers cannot store uint64.
-    const status = this.ctx.storage.transactionSync(() => {
-      const [old] = this.sql.exec('SELECT version,digest FROM head WHERE id=1').toArray()
-      if (old) {
-        const version = BigInt(old.version)
-        if (next.version === version && next.digest === old.digest) return 204
-        if (next.version <= version) return 409
-      }
-      this.sql.exec('DELETE FROM files')
-      for (const [name, data] of Object.entries(files)) {
-        // The renderer and canonical snapshot are ASCII. Split below the
-        // SQLite per-row limit even at the maximum accepted payload size.
-        for (let start = 0; start < data.length; start += CHUNK_SIZE) {
-          this.sql.exec('INSERT INTO files VALUES (?, ?, ?)', name, start / CHUNK_SIZE, data.slice(start, start + CHUNK_SIZE))
-        }
-      }
-      this.sql.exec('INSERT OR REPLACE INTO head VALUES (1, ?, ?)', next.version.toString(), next.digest)
-      return 204
-    })
-    return result(status)
+      const text = await bodyText(request, 8192)
+      if (text === null) return error(413, '输入超过长度上限')
+      b = JSON.parse(text)
+      if (!b || typeof b !== 'object' || Array.isArray(b)) return badInput()
+    } catch { return badInput() }
   }
-
-  async fetch(request) {
-    if (request.method === 'PUT') return this.put(request)
-    const name = new URL(request.url).pathname.slice(1)
-    const rows = this.sql.exec('SELECT content FROM files WHERE name=? ORDER BY part', name).toArray()
-    if (!rows.length) return result(404)
-    let data = rows.map(row => row.content).join('')
-    if (name === 'shadow.conf') {
-      // Insert the current credential at read time, including after rotation.
-      data = data.replace(PRIVATE_SLOT, request.headers.get('X-Rule-Origin') + '/s/' + this.env.RULE_READ_TOKEN + '/shadow.conf')
-    }
-    const etag = '"' + await sha256(data) + '"'
-    const headers = { ETag: etag }
-    const conditional = request.headers.get('If-None-Match') || ''
-    if (conditional.split(',').some(value => value.trim() === '*' || value.trim().replace(/^W\//, '') === etag)) {
-      return result(304, headers)
-    }
-    const type = name === 'snapshot' ? 'application/json' : name === 'shadow.conf' ? 'text/plain' : 'application/yaml'
-    headers['Content-Type'] = type + '; charset=utf-8'
-    return new Response(request.method === 'HEAD' ? null : data, { headers })
+  const session = sessionOf(request, env)
+  if (!unauthenticated.has(action) && action !== 'session' && !session) return unauthorized()
+  const throttle = limits.get(action)
+  if (throttle) {
+    // Never derive limits from untrusted X-Forwarded-For.
+    const wait = await directory(env).throttle(request.headers.get('CF-Connecting-IP') || 'loopback', action, throttle)
+    if (wait) return limited(wait)
   }
+  let id = session?.id || ADMIN
+  if (action === 'login' || action === 'accept') {
+    if (typeof b.username !== 'string' || !usernamePattern.test(b.username)) return badInput()
+    id = b.username === 'admin' ? ADMIN : await directory(env).find(b.username) || ADMIN
+  }
+  if (action === 'bootstrap') id = ADMIN
+  const meta = { id, origin: url.origin, session: session?.digest || '', csrf: request.headers.get('X-CSRF-Token') || '' }
+  return accountObject(env, id).web(action, meta, b)
 }
 
-async function route(request, env, headers) {
-  const { RULE_WRITE_TOKEN: write, RULE_READ_TOKEN: read } = env
-  if (typeof write !== 'string' || typeof read !== 'string' || !tokenFormat.test(read) ||
-    !tokenFormat.test(write) || sameSecret(read, write)) return result(503)
-  const url = new URL(request.url)
-  if (url.protocol !== 'https:' && !(url.protocol === 'http:' && ['127.0.0.1', '[::1]'].includes(url.hostname))) return result(400)
-  const method = request.method
-  let name
-  if (url.pathname === '/v1/rules') {
+async function serveRules(request, env, url) {
+  const writer = url.pathname === '/v1/rules'
+  if (!legacyPair(env) && !hasMaster(env)) return unavailable()
+  let name, token
+  if (writer) {
     const auth = request.headers.get('Authorization') || ''
-    if (!auth.startsWith('Bearer ') || !sameSecret(auth.slice(7), write)) return result(401)
-    headers['X-Read-Hash'] = await sha256(read)
-    if (method !== 'GET' && method !== 'PUT') return result(405, { Allow: 'GET, PUT' })
-    if (method === 'PUT') {
-      const encoding = request.headers.get('Content-Encoding')
-      if (encoding && encoding !== 'identity') return result(415)
-      if (Number(request.headers.get('Content-Length')) > MAX_SNAPSHOT_BYTES) return result(413)
-    }
+    token = auth.startsWith('Bearer ') ? auth.slice(7) : ''
     name = 'snapshot'
   } else {
     const match = /^\/s\/([A-Za-z0-9_-]{32,256})\/(direct\.yaml|proxy\.yaml|shadow\.conf)$/.exec(url.pathname)
-    if (!match || !sameSecret(match[1], read)) return result(404)
-    if (method !== 'GET' && method !== 'HEAD') return result(405, { Allow: 'GET, HEAD' })
+    if (!match) return missing()
+    token = match[1]
     name = match[2]
   }
-  const object = env.RULE_ORIGIN.get(env.RULE_ORIGIN.idFromName(ORIGIN_ID))
-  return object.fetch('https://internal.invalid/' + name, {
-    method,
-    headers: { 'X-Rule-Origin': url.origin, 'If-None-Match': request.headers.get('If-None-Match') || '' },
-    body: method === 'PUT' ? request.body : undefined,
+  const id = tokenOwner(env, token, writer ? 'write' : 'read')
+  if (!id) return new Response(null, { status: writer ? 401 : 404 })
+  const method = request.method
+  const headers = new Headers({ 'X-Account': id, 'X-Proof': hash(token), 'X-Rule-Origin': url.origin })
+  for (const key of ['If-None-Match', 'Content-Encoding']) {
+    const value = request.headers.get(key)
+    if (value) headers.set(key, value)
+  }
+  return accountObject(env, id).fetch('https://internal.invalid/' + name, {
+    method, headers, body: writer && method === 'PUT' ? request.body : undefined,
   })
 }
 
+async function route(request, env) {
+  const url = new URL(request.url)
+  if (url.protocol !== 'https:' && !(url.protocol === 'http:' && ['127.0.0.1', '[::1]'].includes(url.hostname))) return forbidden()
+  if (url.pathname.startsWith('/api/')) return web(request, env, url)
+  if (url.pathname === '/v1/rules' || url.pathname.startsWith('/s/')) return serveRules(request, env, url)
+  const asset = assets.get(url.pathname)
+  if (!asset || !['GET', 'HEAD'].includes(request.method)) return missing()
+  return new Response(request.method === 'HEAD' ? null : asset[1], { headers: { 'Content-Type': asset[0] + '; charset=utf-8' } })
+}
+
+const hardening = {
+  'Cache-Control': 'private, no-store, no-cache, must-revalidate',
+  'Referrer-Policy': 'no-referrer',
+  'X-Content-Type-Options': 'nosniff',
+  'X-Robots-Tag': 'noindex, nofollow',
+  'X-Frame-Options': 'DENY',
+  'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'; object-src 'none'",
+  'Cross-Origin-Opener-Policy': 'same-origin',
+  'Cross-Origin-Resource-Policy': 'same-origin',
+  'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
+}
 export default {
   async fetch(request, env) {
-    const headers = {
-      'Cache-Control': 'private, no-store, no-cache, must-revalidate',
-      'Referrer-Policy': 'no-referrer',
-      'X-Content-Type-Options': 'nosniff',
-      'X-Robots-Tag': 'noindex, nofollow',
-    }
     let response
-    try {
-      response = await route(request, env, headers)
-    } catch {
-      // Fail closed. Do not log rule bodies, capabilities or upstream errors.
-      response = result(503)
-    }
+    try { response = await route(request, env) } catch { response = unavailable() }
     const out = new Response(response.body, response)
-    for (const [key, value] of Object.entries(headers)) out.headers.set(key, value)
+    for (const [key, value] of Object.entries(hardening)) out.headers.set(key, value)
     return out
   },
 }

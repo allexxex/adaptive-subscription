@@ -1,4 +1,6 @@
-// Run from core: go run ../cloudflare/test/golden.go
+// Run with an explicitly supplied core module via node test/interop.mjs.
+// This program uses only synthetic values and httptest, never a real account,
+// subscription, listener, system proxy, or network request.
 package main
 
 import (

@@ -5,9 +5,47 @@
   "compatibility_date": "2026-05-01",
   "workers_dev": true,
   "preview_urls": false,
-  "observability": { "enabled": false },
-  "durable_objects": {
-    "bindings": [{ "name": "RULE_ORIGIN", "class_name": "RuleOrigin" }]
+  "observability": {
+    "enabled": false
   },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["RuleOrigin"] }]
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "RULE_ORIGIN",
+        "class_name": "RuleOrigin"
+      },
+      {
+        "name": "ACCOUNT_DIRECTORY",
+        "class_name": "AccountDirectory"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": [
+        "RuleOrigin"
+      ]
+    },
+    {
+      "tag": "v2",
+      "new_sqlite_classes": [
+        "AccountDirectory"
+      ]
+    }
+  ],
+  "compatibility_flags": [
+    "nodejs_compat"
+  ],
+  "rules": [
+    {
+      "type": "Text",
+      "globs": [
+        "**/*.html",
+        "**/*.css",
+        "**/web/*.js"
+      ],
+      "fallthrough": true
+    }
+  ]
 }

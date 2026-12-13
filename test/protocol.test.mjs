@@ -1,17 +1,11 @@
 import assert from 'node:assert/strict'
-import { execFile } from 'node:child_process'
-import path from 'node:path'
 import test from 'node:test'
-import { fileURLToPath } from 'node:url'
-import { promisify } from 'node:util'
 import { canonical, MAX_RULES, MAX_SNAPSHOT_BYTES, render, sha256, validateSnapshot } from '../src/protocol.mjs'
+import { loadGolden } from './fixtures/load-golden.mjs'
 
-const directory = path.dirname(fileURLToPath(import.meta.url))
-const { stdout } = await promisify(execFile)(process.env.CVA_GO || 'go', [
-  '-C', path.resolve(directory, '../../core'), 'run', path.join(directory, 'golden.go'),
-], { timeout: 120000, maxBuffer: 32 * 1024 * 1024, windowsHide: true,
-  env: { ...process.env, GOMAXPROCS: '2', GOMEMLIMIT: '512MiB', GOPROXY: 'off', GOSUMDB: 'off' } })
-const golden = JSON.parse(stdout)
+// The default suite is independent of a Go installation or a sibling core tree.
+// test/interop.mjs explicitly regenerates this oracle from a supplied Go source.
+const { golden, metadata } = await loadGolden()
 const fixture = golden.fixtures.find(item => item.name === 'mixed')
 const scope = 'a'.repeat(64)
 const basicRule = { host: 'example.test', port: 443, path: 'DIRECT' }
@@ -29,7 +23,14 @@ test('SHA-256 uses the standard known vector', async () => {
   assert.equal(await sha256('abc'), 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad')
 })
 
-test('snapshots and all three artifacts exactly match the real Go site', async t => {
+test('checked-in fixtures retain their independent Go provenance', () => {
+  assert.equal(metadata.source.commit, '5d615f3516b0035fe1ee9ca3d60047ff185158e4')
+  assert.equal(metadata.source.module, 'github.com/metacubex/mihomo')
+  assert.equal(golden.fixtures.length, 6)
+  assert.equal(golden.hosts.length, 22)
+})
+
+test('snapshots and all three artifacts exactly match the recorded Go site', async t => {
   for (const item of golden.fixtures) {
     await t.test(item.name, async () => {
       const started = performance.now()

@@ -12,3 +12,10 @@ node_modules/
 dist/
 coverage/
 private/
+*.db
+*.bin
+*.url
+*.zip
+.venv/
+!.github/**
+!test/fixtures/*.json

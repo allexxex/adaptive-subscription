@@ -1,0 +1,14 @@
+{
+  "format": 1,
+  "source": {
+    "commit": "5d615f3516b0035fe1ee9ca3d60047ff185158e4",
+    "module": "github.com/metacubex/mihomo"
+  },
+  "goVersion": "go1.26.12",
+  "generator": "test/golden.go",
+  "generatorSHA256": "1fd40034b816b470f819851b9d6b4e8b53241ca289518608693643a0bbe808e8",
+  "compressedBytes": 56923,
+  "compressedSHA256": "0dcaaed7fc05e9c98a757304aeaf4eac7707a15d995d98b6fc50cf27a751e893",
+  "uncompressedBytes": 1361993,
+  "uncompressedSHA256": "62998e228e8a690bf8dbd97919cc5bf99b39072466b753544964183a0463ca2f"
+}
