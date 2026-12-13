@@ -1,0 +1,14 @@
+node_modules/
+.wrangler/
+.dev.vars*
+.env*
+*.log
+*.sqlite*
+*.pem
+*.key
+*.json
+!package.json
+!package-lock.json
+dist/
+coverage/
+private/

@@ -1,0 +1,13 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "cva-rule-origin",
+  "main": "src/index.mjs",
+  "compatibility_date": "2026-05-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": { "enabled": false },
+  "durable_objects": {
+    "bindings": [{ "name": "RULE_ORIGIN", "class_name": "RuleOrigin" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["RuleOrigin"] }]
+}
