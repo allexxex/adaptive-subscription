@@ -103,9 +103,10 @@ try {
   async function masked() {
     assert.ok(await id("keys-panel").isHidden() && await id("invitation-result").isHidden());
     for (const field of ["read-key", "write-key", "direct-link", "proxy-link", "shadow-link", "sync-link",
-      "sync-shadow-link", "invitation-token", "provider-url", "feed-source", "feed-url"]) {
+      "sync-shadow-link", "invitation-token", "provider-url", "feed-source", "feed-url", "shadow-url"]) {
       assert.ok(!(await id(field).inputValue()), "Private field retained its value");
     }
+    assert.ok(await id("shadow-panel").isHidden() && !await id("shadow-open").getAttribute("href"));
     assert.ok(await page.evaluate(() => !localStorage.length && !sessionStorage.length &&
       Array.from(document.querySelectorAll("input[type=password]")).every((el) => !el.value)));
   }
@@ -142,14 +143,14 @@ try {
     assert.equal(passwordChecks, before);
     assert.equal(sessionChecks, checks + 1);
   }
-  async function holdKeysUntilAccountSwitch() {
+  async function holdPrivateResponse(button, endpoint) {
     // Capture a successful response from the real local account, then pause
     // delivery to the application. No key material leaves the browser.
-    await page.evaluate(() => {
+    await page.evaluate(pathname => {
       const send = window.fetch;
       window.fetch = async (...args) => {
         const response = await send.apply(window, args);
-        if (new URL(response.url).pathname !== "/api/keys") return response;
+        if (new URL(response.url).pathname !== pathname) return response;
         window.fetch = send;
         if (!response.ok) throw new Error("Missing session grant");
         const body = await response.json();
@@ -159,9 +160,18 @@ try {
         };
         return response;
       };
-    });
-    await id("unlock-keys").click();
+    }, endpoint);
+    await id(button).click();
     await page.waitForFunction(() => typeof window.resumePrivateResponse === "function");
+    assert.ok(await id(button).isDisabled());
+  }
+  async function resumePrivateResponse(button) {
+    await page.evaluate(() => {
+      window.resumePrivateResponse();
+      delete window.resumePrivateResponse;
+    });
+    await page.waitForFunction(name => !document.getElementById(name).disabled, button);
+    await masked();
   }
 
   await page.goto(origin.base);
@@ -182,6 +192,20 @@ try {
   await view("subscriptions");
   await shown("feed-form");
   assert.ok(!await id("advanced-import").evaluate(node => node.open));
+  step = "private Shadowrocket rules without provider import or key disclosure";
+  await id("shadow-start").click();
+  await shown("shadow-panel");
+  const adminModule = await id("shadow-url").inputValue();
+  assert.ok(adminModule.startsWith(origin.base + "/r/") && adminModule.endsWith("/adaptive.module"));
+  assert.ok(await id("key-dialog").isHidden() && await id("keys-panel").isHidden());
+  await id("shadow-hide").click();
+  await masked();
+  step = "ignore a delayed module response after leaving subscriptions";
+  await holdPrivateResponse("shadow-start", "/api/feed");
+  await view("preferences");
+  await resumePrivateResponse("shadow-start");
+  await view("subscriptions");
+  await shown("feed-form");
   await unlock();
   await view("preferences");
   await masked();
@@ -228,7 +252,12 @@ try {
   await shown("feed-form");
   assert.equal(await id("feed-form-title").textContent(), "导入机场订阅");
   assert.equal(await id("download-interval").textContent(), "60 分钟");
+  await id("shadow-start").click();
+  await shown("shadow-panel");
+  const memberModule = await id("shadow-url").inputValue();
+  assert.ok(memberModule.startsWith(origin.base + "/r/") && memberModule !== adminModule);
   await view("preferences");
+  await masked();
   assert.equal(await id("upload-minutes").inputValue(), "5");
   assert.equal(await id("pull-minutes").inputValue(), "60");
   await fill("upload-minutes", "7");
@@ -258,7 +287,7 @@ try {
   await fit("security");
   step = "hold member keys until after admin login";
   await view("subscriptions");
-  await holdKeysUntilAccountSwitch();
+  await holdPrivateResponse("unlock-keys", "/api/keys");
   await logout();
 
   await login("admin", admin);
@@ -267,13 +296,7 @@ try {
   assert.ok((await id("pull-summary").textContent()).includes("17"));
   await view("subscriptions");
   step = "late member response cannot populate the newly logged-in admin account";
-  await page.evaluate(async () => {
-    window.resumePrivateResponse();
-    delete window.resumePrivateResponse;
-    await new Promise(requestAnimationFrame);
-  });
-  await page.waitForFunction(() => !document.getElementById("unlock-keys").disabled);
-  await masked();
+  await resumePrivateResponse("unlock-keys");
   assert.ok(await id("key-dialog").isHidden());
   assert.equal(await id("download-interval").textContent(), "17 分钟");
   await fit("import", true);
@@ -365,6 +388,10 @@ try {
   const publishedResponse = await origin.put(published, { token: write });
   assert.equal(publishedResponse.status, 204);
   assert.equal(publishedResponse.headers.get("x-cva-sync-user"), adminUid);
+  const publishedModule = await origin.request(new URL(adminModule).pathname);
+  assert.equal(publishedModule.status, 200);
+  assert.ok(publishedModule.body.includes("site.example"));
+  assert.ok(!(await origin.request(new URL(memberModule).pathname)).body.includes("site.example"));
   const beijing = response => new Date(Date.parse(response.headers.get("x-cva-synced-at")) + 28_800_000)
     .toISOString().slice(0, 19).replace("T", " ") + " UTC+8";
   await id("refresh-account").click();
@@ -389,6 +416,7 @@ try {
   await page.waitForFunction(() => document.getElementById("rule-version").textContent === "2");
   assert.equal(await id("rule-count").textContent(), "0");
   assert.equal(await id("publication-state").textContent(), "仅保护规则");
+  assert.ok(!(await origin.request(new URL(adminModule).pathname)).body.includes("site.example"));
   assert.ok(await id("revoke-rules").isDisabled());
   step = "rotate read key";
   await id("rotate-keys").click();
@@ -399,6 +427,8 @@ try {
   await shown("keys-panel");
   assert.ok((await id("read-key").inputValue()) !== read && (await id("write-key").inputValue()) === write);
   assert.equal((await origin.request("/s/" + read + "/direct.yaml")).status, 404);
+  assert.equal((await origin.request(new URL(adminModule).pathname)).status, 404);
+  assert.equal((await origin.request(new URL(memberModule).pathname)).status, 200);
   assert.equal(await id("sync-user-id").textContent(), adminUid);
   const newRead = await id("read-key").inputValue();
   for (const [field, file] of [["sync-link", "sync.yaml"], ["sync-shadow-link", "sync.txt"]]) {

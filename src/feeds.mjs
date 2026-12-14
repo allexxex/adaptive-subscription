@@ -6,6 +6,7 @@ import { buildClash } from './clash.mjs'
 import { syncLabel, renderSync } from './sync.mjs'
 
 const parts = /^\/f\/([0-9a-f]{32})_([0-9a-f]{64})(?:\/(clash\.yaml|shadow\.txt|shadow\.conf|sing-box\.json|proxy\.yaml|direct\.yaml|sync\.yaml))?$/
+const shadowParts = /^\/r\/([0-9a-f]{32})_([0-9a-f]{64})\/(adaptive\.module|shadow\.conf)$/
 const missing = () => new Response(null, { status: 404 })
 
 function sourceKey(env, id) {
@@ -25,6 +26,10 @@ function unseal(env, id, stored) {
 function proof(env, a) {
   return sign(env, 'feed-link', a.id + ':' + a.feed.nonce + ':' + tokenFor(env, a, 'read'))
 }
+function shadowProof(env, a) {
+  const read = tokenFor(env, a, 'read')
+  return read && sign(env, 'shadow-rules', a.id + ':' + read)
+}
 function published(owner, a, origin) {
   if (!a.feed) return Response.json({ published: false })
   const { counts, minutes, updated } = a.feed
@@ -33,6 +38,12 @@ function published(owner, a, origin) {
 }
 export function feedAction(owner, a, meta, b) {
   if (fields(b, 'op')) {
+    if (b.op === 'shadow') {
+      const key = shadowProof(owner.env, a)
+      if (!key) return error(503, '读取密钥不可用，请先更换读取密钥。')
+      const base = meta.origin + '/r/' + a.id + '_' + key
+      return Response.json({ moduleUrl: base + '/adaptive.module', configUrl: base + '/shadow.conf' })
+    }
     if (b.op === 'info') return published(owner, a, meta.origin)
     if (b.op === 'delete') {
       a.feedRevision = random()
@@ -64,11 +75,13 @@ export function clientFile(ua) {
 }
 
 export function feedRoute(request, env, url, accountObject) {
-  const m = parts.exec(url.pathname)
+  const rulesOnly = url.pathname.startsWith('/r/')
+  const m = (rulesOnly ? shadowParts : parts).exec(url.pathname)
   if (!m || !validId(env, m[1])) return missing()
   if (!['GET','HEAD'].includes(request.method)) return new Response(null, { status: 405, headers: { Allow: 'GET, HEAD' } })
   return accountObject(env, m[1]).fetch('https://internal.invalid/feed', { method: request.method,
-    headers: { 'X-Account': m[1], 'X-Proof': m[2], 'X-Rule-Origin': url.origin, 'X-File': m[3] || clientFile(request.headers.get('User-Agent') || '') } })
+    headers: { 'X-Account': m[1], 'X-Proof': m[2], 'X-Rule-Origin': url.origin,
+      'X-Rule-Only': rulesOnly ? '1' : '0', 'X-File': m[3] || clientFile(request.headers.get('User-Agent') || '') } })
 }
 
 function revision(owner, a) {
@@ -91,7 +104,7 @@ export function validSource(text, origin) {
       labels.every(s => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(s)) &&
       /^[a-z]{2,63}$/.test(labels.at(-1)) &&
       !/(^|\.)(localhost|local|lan|internal|invalid|arpa|home|onion|localdomain|nip\.io|sslip\.io)$/.test(host) &&
-      host !== new URL(origin).hostname && !/^\/f\/[0-9a-f]{32}_/.test(u.pathname)
+      host !== new URL(origin).hostname && !/^\/[fr]\/[0-9a-f]{32}_/.test(u.pathname)
   } catch { return false }
 }
 
@@ -123,12 +136,29 @@ export async function inspectSource(url, origin) {
 const failed = () => error(502, '原订阅暂不可用或此格式没有兼容节点，请保留已有配置并稍后重试。')
 const slot = 'https://subscription.invalid/s/' + '_'.repeat(32) + '/shadow.conf'
 
+// Extract only the rules produced by our snapshot renderer. A module must not
+// change the receiving configuration's fallback policy or update address.
+function shadowModule(config) {
+  const start = '\n[Rule]\n'
+  const end = 'FINAL,PROXY\n'
+  const pos = config.indexOf(start)
+  if (pos < 0 || !config.endsWith(end)) return null
+  const rules = config.slice(pos + start.length, -end.length)
+  if (!rules.trim() || rules.trimEnd().split('\n').some(line =>
+    !line.startsWith('DOMAIN-SUFFIX,') && !line.startsWith('AND,((PROTOCOL,TCP),'))) return null
+  return '#!name=自适应分流规则\n\n[Rule]\n' + rules
+}
+
 export async function serveFeed(owner, request) {
   let a = owner.account()
   const h = request.headers
-  if (!a?.feed || a.state !== 'active' || h.get('X-Account') !== a.id || !equal(h.get('X-Proof'), proof(owner.env, a))) return missing()
   const origin = h.get('X-Rule-Origin')
   const name = h.get('X-File')
+  const rulesOnly = h.get('X-Rule-Only') === '1'
+  if (a?.state !== 'active' || h.get('X-Account') !== a.id) return missing()
+  if (rulesOnly) {
+    if (!['adaptive.module', 'shadow.conf'].includes(name) || !equal(h.get('X-Proof'), shadowProof(owner.env, a))) return missing()
+  } else if (!a.feed || !equal(h.get('X-Proof'), proof(owner.env, a))) return missing()
   const full = ['clash.yaml', 'sing-box.json', 'shadow.txt'].includes(name)
   let source
   if (full && request.method !== 'HEAD') {
@@ -145,7 +175,7 @@ export async function serveFeed(owner, request) {
   const type = name.endsWith('.yaml') ? 'application/yaml' : name.endsWith('.json') ? 'application/json' : 'text/plain'
   const headers = { 'Content-Type': type + '; charset=utf-8', Vary: 'User-Agent',
     'Profile-Update-Interval': String(Math.max(1, Math.ceil(minutes / 60))),
-    'Content-Disposition': 'attachment; filename="adaptive-' + name + '"' }
+    'Content-Disposition': 'attachment; filename="' + (rulesOnly ? '' : 'adaptive-') + name + '"' }
   if (request.method === 'HEAD') return new Response(null, { headers })
   const status = owner.snapshots.status()
   const empty = status.version === '0' && owner.snapshots.prepare({
@@ -157,8 +187,9 @@ export async function serveFeed(owner, request) {
     switch (name) {
       case 'sync.yaml': body = renderSync(name, a.id, status); break
       case 'direct.yaml': case 'proxy.yaml': body = read(name); break
+      case 'adaptive.module': body = shadowModule(read('shadow.conf')); break
       case 'shadow.conf':
-        body = read(name).replace(slot, origin + '/f/' + a.id + '_' + proof(owner.env, a) + '/shadow.conf')
+        body = read(name).replace(slot, origin + (rulesOnly ? '/r/' : '/f/') + a.id + '_' + h.get('X-Proof') + '/shadow.conf')
         break
       case 'shadow.txt':
         body = buildShadowrocketSubscription(source, renderSync('sync.txt', a.id, status))

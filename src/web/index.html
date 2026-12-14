@@ -79,7 +79,41 @@
         </section>
 
         <section id="view-subscriptions" class="view" aria-labelledby="subscriptions-title" hidden>
-          <div class="page-heading"><div><p class="eyebrow">PRIVATE SUBSCRIPTION</p><h1 id="subscriptions-title">我的订阅</h1><p class="muted">一条私有链接，随客户端更新机场节点和电脑学到的规则。</p></div><button id="unlock-keys" class="button secondary" type="button">查看桌面密钥</button></div>
+          <div class="page-heading"><div><p class="eyebrow">PRIVATE SUBSCRIPTION</p><h1 id="subscriptions-title">我的订阅</h1><p class="muted">选择适合客户端的导入方式。已有小火箭节点可直接同步规则。</p></div><button id="unlock-keys" class="button secondary" type="button">查看桌面密钥</button></div>
+          <div class="shadow-entry" id="shadow-entry">
+            <div><strong>Shadowrocket 已有节点？</strong><p>保留原机场订阅，无需提交机场地址。</p></div>
+            <button type="button" id="shadow-start" class="button secondary" aria-controls="shadow-panel">只导入小火箭规则</button>
+          </div>
+          <article id="shadow-panel" class="panel" aria-label="小火箭规则" hidden>
+            <div class="section-heading">
+              <div><h2 tabindex="-1" id="shadow-title">Shadowrocket 规则</h2><span class="help" id="shadow-status"></span></div>
+              <button type="button" id="shadow-hide" class="button secondary small">隐藏并返回</button>
+            </div>
+            <div class="format-tabs" role="group" aria-label="小火箭导入方式">
+              <button type="button" data-mode="module">规则模块</button>
+              <button type="button" data-mode="config">完整配置</button>
+            </div>
+            <p id="shadow-purpose"></p>
+            <div class="feed-card">
+              <div class="feed-info">
+                <label class="field"><span id="shadow-label"></span><input id="shadow-url" readonly autocomplete="off" spellcheck="false"></label>
+                <div class="button-row">
+                  <button id="shadow-open" class="button primary" type="button" hidden>在小火箭中打开</button>
+                  <button id="shadow-copy" class="button secondary" type="button">复制链接</button>
+                  <button id="shadow-save" class="button secondary" type="button">保存二维码</button>
+                </div>
+                <ol class="shadow-guide">
+                  <li id="shadow-import"></li>
+                  <li>在首页选可用节点，将「全局路由」设为「配置」。</li>
+                  <li id="shadow-schedule"></li>
+                </ol>
+              </div>
+              <figure><canvas id="shadow-qr" width="1" height="1" role="img" aria-label="小火箭规则链接二维码"></canvas><figcaption id="shadow-caption"></figcaption></figure>
+            </div>
+            <p class="help">在 iOS 的「设置 → 通用 → 后台 App 刷新」允许小火箭后台刷新。实际执行时间由 iOS 决定。想立即生效，可在小火箭中手动更新后重新连接。</p>
+            <p class="feed-warning">链接和二维码能读取个人规则，请勿分享。重置机场订阅链接不会停用它们。如有泄露，请轮换读取密钥。</p>
+          </article>
+          <div id="hosted-feed">
           <div id="feed-locked" class="panel" hidden><h2>订阅信息已隐藏</h2><p class="muted">验证后，30 分钟内查看订阅和桌面密钥无需再次输入密码。</p><button id="feed-unlock" type="button" class="button primary">查看我的订阅</button></div>
           <div id="feed-loading" class="notice info" role="status" hidden>正在读取订阅…</div>
           <article id="feed-panel" class="panel" hidden>
@@ -94,7 +128,7 @@
               <div class="feed-info">
                 <div id="shadow-tabs" class="button-row" hidden>
                   <button type="button" class="button secondary small" data-shadow="nodes">1　节点订阅</button>
-                  <button type="button" class="button secondary small" data-shadow="rules">2　远程规则</button>
+                  <button type="button" class="button secondary small" data-shadow="rules">2　远程配置</button>
                 </div>
                 <label class="field"><span id="feed-title">订阅地址</span><input id="feed-url" readonly autocomplete="off" spellcheck="false"></label>
                 <div class="button-row">
@@ -129,6 +163,7 @@
             <p class="muted">生成时，本站会读取并加密保存原地址，供设备更新时使用。若想让原地址只留在本机，可选下方的本地导出。</p>
             <div class="button-row"><button class="button primary" id="feed-submit" type="submit">生成订阅</button><button class="button secondary" id="feed-cancel" type="button" hidden>取消</button></div>
           </form>
+          </div>
           <details id="advanced-import"><summary>本地导出、单独规则与桌面密钥</summary>
           <div class="notice info"><strong>链接就是读取凭据，请勿公开分享。</strong><p>规则包含访问域名。密钥验证失败 6 次会锁定 10 分钟；密钥内容不会写入浏览器本地存储。</p></div>
           <article class="panel import-panel" aria-labelledby="import-title">
@@ -189,7 +224,7 @@
 
         <section id="view-preferences" class="view" aria-labelledby="preferences-title" hidden>
           <div class="page-heading"><div><p class="eyebrow">TWO CLOCKS, DIFFERENT JOBS</p><h1 id="preferences-title">周期偏好</h1><p class="muted">电脑上传与客户端拉取是两个独立过程。</p></div></div>
-          <article class="panel narrow-panel"><form id="preferences-form"><div class="field"><label for="upload-minutes">电脑上传周期偏好（分钟）</label><input id="upload-minutes" type="number" min="1" max="10080" step="1" required><span class="help">保存后，必须在桌面发布器手动设为相同值。网站不会替你开启定时上传，也没有服务器定时任务。</span></div><div class="field"><label for="pull-minutes">客户端拉取周期（分钟）</label><input id="pull-minutes" type="number" min="1" max="43200" step="1" required><span class="help">Mihomo 完整配置和示例中的规则与状态节点使用此周期。修改后请重新导出。小火箭的配置和状态订阅在客户端分别设置更新。</span></div><div class="notice subtle">规则长期保存，不因更新周期到达而过期。邀请码的 24 小时有效期只影响注册激活。</div><div class="form-bottom"><span id="preferences-draft" class="help">保存前不会改变现有偏好。</span><button class="button primary" type="submit">保存偏好</button></div></form></article>
+          <article class="panel narrow-panel"><form id="preferences-form"><div class="field"><label for="upload-minutes">电脑上传周期偏好（分钟）</label><input id="upload-minutes" type="number" min="1" max="10080" step="1" required><span class="help">保存后，必须在桌面发布器手动设为相同值。网站不会替你开启定时上传，也没有服务器定时任务。</span></div><div class="field"><label for="pull-minutes">客户端拉取周期（分钟）</label><input id="pull-minutes" type="number" min="1" max="43200" step="1" required><span class="help">Mihomo 完整配置和示例中的规则与状态节点使用此周期。修改后请重新导出。小火箭的模块、配置和节点订阅需在客户端分别设置更新。</span></div><div class="notice subtle">规则长期保存，不因更新周期到达而过期。邀请码的 24 小时有效期只影响注册激活。</div><div class="form-bottom"><span id="preferences-draft" class="help">保存前不会改变现有偏好。</span><button class="button primary" type="submit">保存偏好</button></div></form></article>
         </section>
 
         <section id="view-security" class="view" aria-labelledby="security-title" hidden>

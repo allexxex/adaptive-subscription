@@ -32,10 +32,10 @@
 }
 .feed-card figure { margin: 0; text-align: center; }
 .feed-card figcaption { font-size: 12px; font-weight: 600; color: var(--muted); margin-top: 8px; }
-#feed-qr { width: min(100%, 254px); height: auto; border: 1px solid var(--line); border-radius: 12px; image-rendering: pixelated; }
+#feed-qr, #shadow-qr { width: min(100%, 254px); height: auto; border: 1px solid var(--line); border-radius: 12px; image-rendering: pixelated; }
 .feed-info > p { margin: 10px 0 0; }
 #feed-tip { margin-top: 18px; }
-#feed-url { font-family: Consolas, monospace; font-size: 13px; color: #35476b; }
+#feed-url, #shadow-url { font-family: Consolas, monospace; font-size: 13px; color: #35476b; }
 #feed-counts { color: #236e5e; font-weight: 600; }
 #feed-counts.partial { color: #924808; }
 .feed-warning { color: #705122; background: #fff8e9; padding: 11px 16px; border-radius: 10px; margin-bottom: 0; }
@@ -49,10 +49,26 @@ details[open] > summary { margin-bottom: 16px; }
 #feed-form .feed-tools { margin: 0 0 18px; border: 0; padding: 0; }
 #feed-submit[aria-busy=true] { font-size: 0; }
 #feed-submit[aria-busy=true]::after { content: '正在读取机场订阅…'; font-size: 14px; }
+.shadow-entry { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; padding: 17px 22px; background: #edf3ff; border: 1px solid #d4e2ff; border-radius: 14px; color: #244790; margin-bottom: 18px; }
+.shadow-entry p { margin: 3px 0 0; font-size: 13px; }
+#shadow-panel .format-tabs { grid-template-columns: 1fr 1fr; }
+#shadow-panel .button-row { flex-wrap: wrap; justify-content: flex-start; }
+#shadow-panel .section-heading { align-items: flex-start; flex-wrap: wrap; gap: 10px; }
+#shadow-purpose { margin: 15px 0 0; color: #364e7d; }
+.shadow-guide { padding-left: 1.4em; margin-bottom: 0; font-size: 14px; line-height: 1.75; }
+.shadow-guide li { padding-left: 3px; margin-top: 8px; }
+.shadow-guide li::marker { font-weight: 700; color: var(--blue); }
 @media (max-width: 760px) {
+  .shadow-entry { padding: 15px; }
+  #shadow-panel .feed-card figure { grid-row: auto; }
+  #shadow-panel .feed-info { display: flex; flex-direction: column; min-width: 0; }
+  #shadow-panel .button-row { order: -1; margin-bottom: 15px; }
+  #shadow-panel .field { margin-bottom: 2px; }
+  #shadow-panel .shadow-guide { margin-top: 8px; }
+  #shadow-panel .button { padding-left: 10px; padding-right: 10px; }
   .feed-card { grid-template-columns: minmax(0,1fr); gap: 16px; margin-top: 18px; }
   .feed-card figure { grid-row: 1; }
-  #feed-qr { width: min(100%, 220px); }
+  #feed-qr, #shadow-qr { width: min(100%, 220px); }
   .format-tabs { grid-template-columns: 1fr 1fr; }
   #feed-panel .button-row { flex-wrap: wrap; }
   #feed-panel .button { padding-left: 10px; padding-right: 10px; }

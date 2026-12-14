@@ -95,7 +95,7 @@ async function serveRules(request, env, url) {
 async function route(request, env) {
   const url = new URL(request.url)
   if (url.protocol !== 'https:' && !(url.protocol === 'http:' && ['127.0.0.1', '[::1]'].includes(url.hostname))) return forbidden()
-  if (url.pathname.startsWith('/f/')) return feedRoute(request, env, url, accountObject)
+  if (url.pathname.startsWith('/f/') || url.pathname.startsWith('/r/')) return feedRoute(request, env, url, accountObject)
   if (url.pathname.startsWith('/api/')) return web(request, env, url)
   if (url.pathname === '/v1/rules' || url.pathname === '/v1/rules/confirm' || url.pathname.startsWith('/s/')) return serveRules(request, env, url)
   const asset = assets.get(url.pathname)

@@ -5,18 +5,18 @@ const show = (id, visible) => { byId(id).hidden = !visible }
 const text = (id, s) => { byId(id).textContent = s }
 const apple = /iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
 const formats = {
-  auto: ['', '自动识别', '复制到客户端的订阅栏。识别不正确时，请切换上方格式。小火箭另需添加远程规则。'],
+  auto: ['', '自动识别', 'Clash 和 sing-box 可直接添加远程订阅。小火箭请切到上方 Shadowrocket，分别导入节点和配置。'],
   clash: ['/clash.yaml', 'Clash / Mihomo', '添加远程订阅，使用规则模式，在「手选代理组」选择真实节点。默认 REJECT 会拒绝连接，重载后请核对选择。请用支持所含节点协议的 Mihomo 内核。'],
-  shadow: ['/shadow.txt', 'Shadowrocket · 节点', '在首页添加 Subscribe 并选择真实节点。再点上方「2　远程规则」，添加分流配置。'],
-  rules: ['/shadow.conf', 'Shadowrocket · 规则', '在「配置 → ＋」中添加远程配置，选中它并把全局路由设为「配置」。节点和规则分别开启更新。'],
+  shadow: ['/shadow.txt', 'Shadowrocket · 节点', '在首页添加 Subscribe 并选择真实节点。再点「2　远程配置」。已有节点和自用配置时，可直接点页面上方「只导入小火箭规则」。'],
+  rules: ['/shadow.conf', 'Shadowrocket · 规则', '在「配置 → ＋」粘贴链接，下载后点文件 → 使用配置。首页全局路由选「配置」。会切换当前配置，未匹配流量走所选代理。'],
   sing: ['/sing-box.json', 'sing-box', '在配置中添加远程配置，开启更新。配置使用 TUN，需要 VPN 权限。默认选第一个真实节点，导入或更新后请核对。'],
 }
 
-function paint(value) {
+function paint(value, id = 'feed-qr') {
   const qr = qrcode(0, 'M')
   qr.addData(value)
   qr.make()
-  const canvas = byId('feed-qr')
+  const canvas = byId(id)
   const size = qr.getModuleCount(), unit = 10
   canvas.width = canvas.height = (size + 8) * unit
   const ctx = canvas.getContext('2d')
@@ -28,9 +28,82 @@ function paint(value) {
   }
 }
 
+function saveQR(id, name) {
+  const a = document.createElement('a')
+  a.download = 'adaptive-' + name + '.png'
+  a.href = byId(id).toDataURL('image/png')
+  a.click()
+}
+
 export function feedController({ api, submit, run, copy, notify, keyDialog, explain, account, beijingTime }) {
   let feed, serial = 0, format = 'auto'
-  function clear() {
+  // These private rule URLs don't require a hosted provider. A pending feed
+  // lookup may finish independently while the rule panel is open.
+  let shadowSerial = 0, links, mode
+  function hideShadow() {
+    ++shadowSerial
+    links = mode = null
+    byId('shadow-qr').width = byId('shadow-qr').height = 1
+    byId('shadow-url').value = ''
+    text('shadow-status', '')
+    show('shadow-panel', false)
+    show('shadow-entry', true)
+    show('hosted-feed', true)
+  }
+  function chooseShadow(next) {
+    if (!links) return
+    mode = next
+    const isModule = mode === 'module'
+    const url = isModule ? links.moduleUrl : links.configUrl
+    const title = isModule ? '规则模块' : '完整配置'
+    for (const b of document.querySelectorAll('[data-mode]')) b.setAttribute('aria-pressed', String(b.dataset.mode === mode))
+    text('shadow-purpose', isModule
+      ? '保留当前配置。模块中的保护规则和已学习规则优先，其他连接仍按原配置处理。'
+      : '使用一份独立分流配置，替代当前启用的配置。未匹配的连接走所选代理。请先停用同类模块。')
+    text('shadow-label', title + '链接')
+    text('shadow-copy', isModule ? '复制模块链接' : '复制配置链接')
+    text('shadow-caption', title + ' · 扫码获取链接')
+    text('shadow-import', isModule
+      ? '小火箭「配置 → 模块 → ＋」粘贴链接，下载并启用模块。'
+      : '小火箭「配置 → ＋」粘贴链接，下载后点文件 → 使用配置。')
+    text('shadow-schedule', '在小火箭「设置 → ' + (isModule ? '模块' : '配置') + '」开启自动后台更新，建议每天一次。')
+    byId('shadow-url').value = url
+    show('shadow-open', apple)
+    paint(url, 'shadow-qr')
+  }
+  async function revealShadow(password) {
+    const ticket = ++shadowSerial
+    const data = { op: 'shadow' }
+    if (password) data.password = password
+    let result
+    try { result = await api('feed', data) } catch (error) {
+      if (ticket !== shadowSerial || document.hidden) return
+      if (error.code === 'REAUTH_REQUIRED') return keyDialog('feed-shadow')
+      throw error
+    }
+    if (ticket !== shadowSerial || document.hidden) return
+    links = result
+    const me = account()
+    const time = beijingTime(me.syncedAt)
+    text('shadow-status', time ? '最近同步 ' + time + ' UTC+8' : me.version === '0' ? '等待首次同步，目前仅含保护规则' : '同步时间未知，请在概览核对')
+    show('shadow-entry', false)
+    show('hosted-feed', false)
+    show('shadow-panel', true)
+    chooseShadow('module')
+    byId('shadow-title').focus({ preventScroll: true })
+    if (matchMedia('(max-width: 760px)').matches) byId('shadow-panel').scrollIntoView({ block: 'start' })
+  }
+  byId('shadow-start').onclick = event => run(event.currentTarget, () => revealShadow())
+  byId('shadow-hide').onclick = () => { hideShadow(); byId('shadow-start').focus() }
+  for (const b of document.querySelectorAll('[data-mode]')) b.onclick = () => chooseShadow(b.dataset.mode)
+  byId('shadow-copy').onclick = () => copy(byId('shadow-url').value, '规则链接')
+  byId('shadow-save').onclick = () => { if (links) saveQR('shadow-qr', 'shadow-' + mode) }
+  byId('shadow-url').onclick = event => event.target.select()
+  byId('shadow-open').onclick = () => {
+    if (!apple || !links) return
+    location.assign(mode === 'module' ? 'shadowrocket://install?module=' + links.moduleUrl : 'shadowrocket://config/add/' + links.configUrl)
+  }
+  function clearHosted() {
     ++serial
     feed = null
     format = 'auto'
@@ -57,14 +130,16 @@ export function feedController({ api, submit, run, copy, notify, keyDialog, expl
     show('open-feed', apple && (shadow || key === 'sing'))
     text('feed-title', title + (rules ? '地址' : '订阅地址'))
     text('feed-tip', tip)
-    text('copy-feed', rules ? '复制规则链接' : '复制订阅链接')
+    text('copy-feed', rules ? '复制配置链接' : '复制订阅链接')
     text('qr-caption', title + ' · 扫码获取链接')
     const { total, shadowrocket, singbox } = feed.counts
     const partial = Math.min(shadowrocket, singbox) < total
     text('feed-counts', '生成时共 ' + total + ' 个节点，Clash / sing-box 可转换 ' + singbox + ' 个，小火箭 ' + shadowrocket + ' 个。' +
       (partial ? '不兼容的节点已跳过。' : ''))
     byId('feed-counts').classList.toggle('partial', partial)
-    text('feed-interval', '请在客户端开启自动更新，建议每 ' + (rules ? account().pullMinutes : feed.minutes) + ' 分钟拉取一次。')
+    text('feed-interval', rules ? '在「设置 → 配置」开启自动后台更新，建议每天一次。请允许 iOS 后台 App 刷新。'
+      : shadow ? '在「设置 → 订阅」开启自动后台更新，建议每 ' + Math.min(24, Math.ceil(feed.minutes / 60)) + ' 小时一次。订阅只更新节点。'
+        : '请在客户端开启自动更新，建议每 ' + feed.minutes + ' 分钟拉取一次。')
     byId('feed-url').value = feed.url + suffix
     paint(feed.url + suffix)
   }
@@ -79,7 +154,7 @@ export function feedController({ api, submit, run, copy, notify, keyDialog, expl
   }
   function display(result) {
     const last = format
-    clear()
+    clearHosted()
     show('feed-locked', false)
     if (!result.published) return edit()
     feed = result
@@ -89,7 +164,12 @@ export function feedController({ api, submit, run, copy, notify, keyDialog, expl
     text('feed-status', 'UID ' + me.syncUserId + ' · ' + (sync ? '上次同步 ' + sync + ' UTC+8' : me.version === '0' ? '等待电脑首次同步' : '同步时间未知'))
     select(last)
   }
+  function clear() {
+    hideShadow()
+    clearHosted()
+  }
   async function execute(op, password, initial = false) {
+    if (op === 'shadow') return revealShadow(password)
     const ticket = ++serial
     const data = { op }
     if (password) data.password = password
@@ -101,11 +181,11 @@ export function feedController({ api, submit, run, copy, notify, keyDialog, expl
     try { result = await api('feed', data) } catch (error) {
       if (ticket !== serial || document.hidden) return
       if (error.code === 'REAUTH_REQUIRED') {
-        if (initial) clear()
+        if (initial) clearHosted()
         else keyDialog('feed-' + op)
         return
       }
-      if (initial) clear()
+      if (initial) clearHosted()
       throw error
     }
     if (ticket !== serial || document.hidden) return
@@ -118,10 +198,7 @@ export function feedController({ api, submit, run, copy, notify, keyDialog, expl
   byId('feed-url').onclick = event => event.target.select()
   byId('save-qr').onclick = () => {
     if (!feed) return
-    const a = document.createElement('a')
-    a.download = 'adaptive-' + format + '.png'
-    a.href = byId('feed-qr').toDataURL('image/png')
-    a.click()
+    saveQR('feed-qr', format)
   }
   byId('open-feed').onclick = () => {
     if (!apple || !feed) return

@@ -51,7 +51,7 @@ async function api(o, session, action, body, expected = 200) {
   privateResponse(res)
   assert.ok([expected].flat().includes(res.status), action + ' ' + (body?.op || '') + ' HTTP ' + res.status)
   const data = JSON.parse(res.body)
-  if (res.status !== 200) assert.ok(!data.url && !data.readToken && !data.writeToken && !data.guard)
+  if (res.status !== 200) assert.ok(!data.url && !data.moduleUrl && !data.configUrl && !data.readToken && !data.writeToken && !data.guard)
   if (action === 'bootstrap' || action === 'accept') {
     const user = { cookie: res.headers.get('set-cookie')?.split(';')[0], password: body.password }
     assert.ok(user.cookie)
@@ -102,6 +102,86 @@ async function checkStorage(o) {
   assert.equal(profiles, 2)
   await o.start()
 }
+
+test('Shadowrocket rules work without a provider and stay separate from node subscriptions and other accounts',
+  { timeout: 120_000 }, async t => {
+    const o = await local(t)
+    const { admin, guest } = await accounts(o)
+    const shadow = (user, status = 200) => api(o, user, 'feed', { op: 'shadow' }, status)
+    await shadow(null, 401)
+    await shadow({ cookie: admin.cookie }, 403)
+    await api(o, admin, 'feed', { op: 'shadow', source: first }, 400)
+    const keys = await api(o, admin, 'keys', {})
+    const links = await shadow(admin)
+    const other = await shadow(guest)
+    assert.deepEqual(Object.keys(links).sort(), ['configUrl', 'moduleUrl'])
+    assert.ok(links.moduleUrl.startsWith(o.base + '/r/' + admin.id + '_'))
+    assert.ok(/_[0-9a-f]{64}\/adaptive\.module$/.test(links.moduleUrl))
+    assert.ok(links.configUrl === links.moduleUrl.replace('adaptive.module', 'shadow.conf'))
+    assert.ok(links.moduleUrl !== other.moduleUrl && links.configUrl !== other.configUrl)
+    assert.ok(!JSON.stringify(links).includes(keys.readToken) && !JSON.stringify(links).includes(keys.writeToken))
+    assert.equal((await api(o, admin, 'feed', { op: 'info' })).published, false)
+    await api(o, admin, 'settings', { uploadMinutes: 5, pullMinutes: 120 })
+    for (const url of Object.values(links)) {
+      const head = await o.request(new URL(url).pathname, { method: 'HEAD' })
+      privateResponse(head)
+      assert.equal(head.status, 200)
+      assert.equal(head.body.length, 0)
+      assert.match(head.headers.get('content-type'), /^text\/plain; charset=utf-8$/i)
+      assert.equal(head.headers.get('profile-update-interval'), '2')
+      await read(o, url, '', '', 405, 'POST')
+      await read(o, url.replace(admin.id, guest.id), '', '', 404)
+    }
+    const builtins = ['chatgpt.com', 'oaistatic.com', 'oaiusercontent.com', 'openai.com']
+      .map(domain => 'DOMAIN-SUFFIX,' + domain + ',PROXY')
+    async function checkRules({ moduleUrl, configUrl }, expected = []) {
+      const module = await read(o, moduleUrl)
+      const config = await read(o, configUrl, '', 'Shadowrocket/2')
+      assert.match(module, /^#!name=.+\n\n\[Rule\]\n/)
+      assert.doesNotMatch(module, /\[General\]|\[MITM\]|\[Script\]|FINAL,|update-url|https?:/i)
+      assert.deepEqual(module.trimEnd().split('[Rule]\n')[1].split('\n'), [...builtins, ...expected])
+      assert.ok(config.includes('[General]\nupdate-url = ' + configUrl + '\n\n[Rule]\n'))
+      assert.ok(config.endsWith(module.slice(module.indexOf('[Rule]')) + 'FINAL,PROXY\n'))
+      for (const content of [module, config]) {
+        assert.ok(!content.includes(keys.readToken) && !content.includes(keys.writeToken))
+        assert.doesNotMatch(content, /alpha\.example|subscription\.invalid|\/f\/|\/s\//)
+      }
+    }
+    await checkRules(links)
+    const a = await api(o, admin, 'feed', profile(first))
+    const root = links.configUrl.slice(0, -'/shadow.conf'.length)
+    assert.ok(a.url.replace('/f/', '/r/') !== root)
+    await read(o, a.url.replace('/f/', '/r/'), 'shadow.conf', '', 404)
+    await read(o, root.replace('/r/', '/f/'), 'shadow.conf', '', 404)
+    for (const name of ['', 'shadow.txt', 'clash.yaml', 'sing-box.json', 'proxy.yaml', 'sync.yaml']) {
+      await read(o, root, name, 'Shadowrocket/2', 404)
+    }
+    assert.ok((await shadow(admin)).moduleUrl === links.moduleUrl)
+    const rules = [route('alpha.test'), route('beta.test', 'PROXY', 8443)]
+    assert.equal((await o.put(signSnapshot(1, rules), { token: keys.writeToken })).status, 204)
+    const expected = ['AND,((PROTOCOL,TCP),(DOMAIN,beta.test),(DST-PORT,8443)),PROXY',
+      'AND,((PROTOCOL,TCP),(DOMAIN,alpha.test),(DST-PORT,443)),DIRECT']
+    await checkRules(links, expected)
+    await checkRules(other)
+    const config = await read(o, links.configUrl)
+    assert.ok((await read(o, keys.shadow)) === config.replace(links.configUrl, keys.shadow))
+    assert.ok((await read(o, a.url, 'shadow.conf')) === config.replace(links.configUrl, a.url + '/shadow.conf'))
+    await api(o, admin, 'feed', { op: 'delete', password: admin.password })
+    await checkRules(links, expected)
+    await api(o, admin, 'revoke', { version: '1' })
+    await checkRules(links)
+    await api(o, admin, 'rotate', { kind: 'write', password: admin.password })
+    assert.ok((await shadow(admin)).configUrl === links.configUrl)
+    await api(o, admin, 'rotate', { kind: 'read', password: admin.password })
+    const renewed = await shadow(admin)
+    assert.ok(renewed.configUrl !== links.configUrl && renewed.moduleUrl !== links.moduleUrl)
+    await checkRules(renewed)
+    await api(o, admin, 'access', { id: guest.id, disabled: true })
+    for (const url of [...Object.values(links), ...Object.values(other)]) {
+      await read(o, url, '', '', 404)
+      await read(o, url, '', '', 404, 'HEAD')
+    }
+  })
 
 test('published links negotiate three profiles, isolate accounts, follow receipts and revoke old links',
   { timeout: 180_000 }, async t => {

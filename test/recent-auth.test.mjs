@@ -36,7 +36,7 @@ async function api(worker, action, data, session, expected = 200) {
   assert.match(response.headers.get("cache-control"), /no-store/);
   const result = JSON.parse(response.body);
   if (expected !== 200) {
-    assert.ok(!result.readToken && !result.writeToken && !result.csrf);
+    assert.ok(!result.readToken && !result.writeToken && !result.csrf && !result.moduleUrl && !result.configUrl);
     assert.equal(response.headers.get("set-cookie"), null);
   }
   return { result, cookie: response.headers.get("set-cookie")?.split(";")[0] };
@@ -84,7 +84,7 @@ test("recent password checks belong to one session; ordinary saves and exports n
     const locked = async session => {
       assert.equal((await me(session)).reauthUntil, "");
       const save = { op: "save", source: "https://example.invalid/nodes", minutes: 60 };
-      for (const [name, data] of [["keys", {}], ["feed", { op: "info" }], ["feed", save]]) {
+      for (const [name, data] of [["keys", {}], ["feed", { op: "info" }], ["feed", { op: "shadow" }], ["feed", save]]) {
         const { result } = await api(worker, name, data, session, 403);
         assert.equal(result.code, "REAUTH_REQUIRED");
       }
