@@ -11,11 +11,11 @@ $include = @(
   '.github/workflows/ci.yml', '.gitignore', 'LICENSE', 'README.md', 'SOURCE.md',
   'package.json', 'package-lock.json', 'wrangler.jsonc', 'scripts/Package-Source.ps1',
   'src/account.mjs', 'src/assets.mjs', 'src/directory.mjs', 'src/index.mjs',
-  'src/protocol.mjs', 'src/security.mjs', 'src/snapshots.mjs',
+  'src/protocol.mjs', 'src/security.mjs', 'src/snapshots.mjs', 'src/sync.mjs',
   'src/web/index.html', 'src/web/app.css', 'src/web/app.js', 'src/web/subscription.js',
   'test/accounts.test.mjs', 'test/browser.mjs', 'test/desktop.mjs',
   'test/golden.go', 'test/interop.mjs', 'test/local-origin.mjs', 'test/origin.test.mjs',
-  'test/protocol.test.mjs', 'test/subscription.test.mjs', 'test/fixtures/README.md',
+  'test/protocol.test.mjs', 'test/subscription.test.mjs', 'test/sync.test.mjs', 'test/fixtures/README.md',
   'test/fixtures/v1.mjs', 'test/fixtures/go-5d615f35.json', 'test/fixtures/go-5d615f35.json.gz',
   'test/fixtures/load-golden.mjs'
 )

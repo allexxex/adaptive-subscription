@@ -1,8 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { buildMihomoConfig, providerUrl, shadowrocketImport } from '../src/web/subscription.js'
+import { buildMihomoConfig, providerUrl, shadowrocketImport, syncGroupLines, syncProviderLines } from '../src/web/subscription.js'
 
 const root = 'https://rules.example.test:9443/s/' + 'a'.repeat(64) + '/'
+const sync = root + 'sync.yaml'
 const provider = 'https://a.example.test:8443/p%2Fq?token=x%3Dy&item=01&item=02&v=+a%26b%23c'
 const options = {
   subscriptionUrl: provider, providerMinutes: 1440, pullMinutes: 27,
@@ -12,9 +13,9 @@ const options = {
 test('complete config links two account rules and the original provider with independent clocks', () => {
   const config = buildMihomoConfig({ ...options, writeToken: 'never-include-me', password: 'never-include-me' })
   const urls = Array.from(config.matchAll(/^    url: (.+)$/gm), m => JSON.parse(m[1]))
-  assert.deepEqual(urls, [provider, options.proxy, options.direct])
-  assert.deepEqual(Array.from(config.matchAll(/^    interval: (\d+)$/gm), m => Number(m[1])), [86400, 1620, 1620])
-  assert.equal((config.match(/^    proxy: DIRECT$/gm) || []).length, 3)
+  assert.deepEqual(urls, [provider, sync, options.proxy, options.direct])
+  assert.deepEqual(Array.from(config.matchAll(/^    interval: (\d+)$/gm), m => Number(m[1])), [86400, 1620, 1620, 1620])
+  assert.equal((config.match(/^    proxy: DIRECT$/gm) || []).length, 4)
   assert.equal((config.match(/^    format: yaml$/gm) || []).length, 2)
   assert.match(config, /^mode: rule$/m)
   assert.match(config, /^  store-selected: false$/m)
@@ -28,6 +29,51 @@ test('complete config links two account rules and the original provider with ind
     'RULE-SET,cva-subbridge-direct,DIRECT,no-resolve',
     'MATCH,手选代理组',
   ])
+})
+
+test('status has its own display-only provider and selector, excluded from route choices', () => {
+  const config = buildMihomoConfig({ ...options, sync })
+  assert.equal(config, buildMihomoConfig(options))
+  const [providers, rest] = config.split('\nproxy-groups:\n')
+  const [groups, routes] = rest.split('\nrule-providers:\n')
+  const statusLines = syncProviderLines(sync, options.pullMinutes)
+  assert.deepEqual(statusLines, [
+    '  cva-sync-status:', '    type: http', '    url: ' + JSON.stringify(sync),
+    '    interval: 1620', '    proxy: DIRECT', '    health-check:', '      enable: false',
+  ])
+  assert.ok(providers.endsWith(statusLines.join('\n')))
+  assert.deepEqual(syncGroupLines(), [
+    '  - name: 同步状态（仅展示）', '    type: select', '    use: [cva-sync-status]',
+  ])
+  assert.deepEqual(groups.split('\n'), [
+    '  - name: 手选代理组', '    type: select', '    proxies: [REJECT]',
+    '    use: [original-subscription]', ...syncGroupLines(),
+  ])
+  assert.doesNotMatch(routes, /cva-sync-status|同步状态|sync\.yaml/)
+  assert.equal(config.split(sync).length, 2)
+})
+
+test('private status links are bound to the current rules and cannot supply selectable nodes', () => {
+  const otherAccount = sync.replace('aaaa', 'bbbb')
+  for (const url of [otherAccount, sync.replace('rules.example', 'other.example'), null, false, '',
+    root + 'sync.txt', root + 'direct.yaml', sync + '?key=x', sync + '#fragment', sync + '\n']) {
+    assert.throws(() => buildMihomoConfig({ ...options, sync: url }))
+  }
+  for (const subscriptionUrl of [sync, otherAccount, root + 'sync.txt', otherAccount + '?type=clash']) {
+    assert.throws(() => buildMihomoConfig({ ...options, subscriptionUrl }))
+  }
+  assert.throws(() => syncProviderLines(root + 'direct.yaml', 30))
+  assert.throws(() => syncProviderLines(sync, 0))
+})
+
+test('Shadowrocket status uses a separate subscription entry and only accepts sync.txt', () => {
+  const url = root + 'sync.txt'
+  assert.equal(shadowrocketImport('sync', url), 'shadowrocket://add/' + url)
+  assert.throws(() => shadowrocketImport('rules', url))
+  for (const invalid of [sync, options.direct, provider, root + 'shadow.conf', url + '?k=v', url + '#frag',
+    url.replace('https:', 'http:'), url.replace('/s/', '/s/short/'), url.replace('rules.', 'user:pass@rules.')]) {
+    assert.throws(() => shadowrocketImport('sync', invalid))
+  }
 })
 
 test('signed URL spelling, IPv6, explicit HTTPS ports and nested escapes survive', () => {

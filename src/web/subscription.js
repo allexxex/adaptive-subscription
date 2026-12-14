@@ -38,11 +38,39 @@ function ruleRoot(input, file) {
   return root
 }
 
-export function buildMihomoConfig({ subscriptionUrl, providerMinutes, pullMinutes, proxy, direct }) {
+export function syncProviderLines(syncUrl, pullMinutes) {
+  ruleRoot(syncUrl, 'sync.yaml')
+  return [
+    '  cva-sync-status:',
+    '    type: http',
+    '    url: ' + JSON.stringify(syncUrl),
+    '    interval: ' + interval(pullMinutes),
+    '    proxy: DIRECT',
+    '    health-check:',
+    '      enable: false',
+  ]
+}
+
+export function syncGroupLines() {
+  return [
+    '  - name: 同步状态（仅展示）',
+    '    type: select',
+    '    use: [cva-sync-status]',
+  ]
+}
+
+export function buildMihomoConfig({ subscriptionUrl, providerMinutes, pullMinutes, proxy, direct, sync }) {
   const original = providerUrl(subscriptionUrl)
   const root = ruleRoot(proxy, 'proxy.yaml')
-  if (ruleRoot(direct, 'direct.yaml') !== root) throw new Error('两个规则链接必须来自同一个账号。')
-  if (original.startsWith(root)) throw new Error('请使用机场的节点订阅地址，不能使用本站的规则链接。')
+  const status = sync === undefined ? root + 'sync.yaml' : sync
+  if (ruleRoot(direct, 'direct.yaml') !== root || status !== root + 'sync.yaml') {
+    throw new Error('规则与同步状态链接必须来自同一个账号。')
+  }
+  // A status link must never be mistaken for the user's selectable nodes.
+  const source = new URL(original)
+  if (source.href.startsWith(root) || /^\/s\/[A-Za-z0-9_-]{32,256}\/sync\.(?:yaml|txt)$/.test(source.pathname)) {
+    throw new Error('请使用机场的节点订阅地址，不能使用规则或同步状态链接。')
+  }
   const pull = interval(pullMinutes)
   // Omitting explicit cache paths lets Mihomo derive distinct filenames
   // from the URLs. A selector falls back to its FIRST entry if a selected
@@ -63,11 +91,13 @@ export function buildMihomoConfig({ subscriptionUrl, providerMinutes, pullMinute
     '    proxy: DIRECT',
     '    health-check:',
     '      enable: false',
+    ...syncProviderLines(status, pullMinutes),
     'proxy-groups:',
     '  - name: ' + group,
     '    type: select',
     '    proxies: [REJECT]',
     '    use: [original-subscription]',
+    ...syncGroupLines(),
     'rule-providers:',
   ]
   for (const [name, url] of [['proxy', proxy], ['direct', direct]]) {
@@ -84,7 +114,11 @@ export function buildMihomoConfig({ subscriptionUrl, providerMinutes, pullMinute
 
 export function shadowrocketImport(kind, url) {
   if (kind === 'nodes') return 'shadowrocket://add/' + providerUrl(url)
-  if (kind !== 'rules') throw new Error('请选择节点订阅或远程配置。')
+  if (kind === 'sync') {
+    ruleRoot(url, 'sync.txt')
+    return 'shadowrocket://add/' + url
+  }
+  if (kind !== 'rules') throw new Error('请选择节点订阅、同步状态或远程配置。')
   ruleRoot(url, 'shadow.conf')
   return 'shadowrocket://config/add/' + url
 }

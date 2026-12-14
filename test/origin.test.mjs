@@ -4,10 +4,57 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import { availablePort, hash, LocalOrigin, route, signSnapshot, signUint64JSON, waitForExit } from "./local-origin.mjs";
 
 const MAX_BYTES = 8 * 1024 * 1024;
 const OTHER_SCOPE = "02".repeat(32);
+const STATUS_FILES = ["sync.yaml", "sync.txt"];
+const USER = hash("cva-sync-user-v1:" + "0".repeat(32)).slice(0, 12).toUpperCase();
+const writerGet = (o) => o.request("/v1/rules", { token: o.writeToken });
+
+function confirm(o, data, options = {}) {
+  return o.request("/v1/rules/confirm", {
+    method: "POST", token: o.writeToken,
+    body: typeof data === "string" ? data : JSON.stringify(data), ...options,
+  });
+}
+
+function checkWriterHeaders(o, response, published = true) {
+  assert.equal(response.headers.get("x-read-hash"), hash(o.readToken));
+  assert.equal(response.headers.get("x-cva-sync-user"), USER);
+  const at = response.headers.get("x-cva-synced-at");
+  if (published) {
+    assert.match(at, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,3})?Z$/);
+    assert.ok(Number.isFinite(Date.parse(at)));
+  } else assert.equal(at, null);
+  return at;
+}
+
+function displayTime(stamp) {
+  return new Date(Date.parse(stamp) + 8 * 3600_000).toISOString().slice(0, 19).replace("T", " ") + " UTC+8";
+}
+
+async function checkStatus(o, detail, previous = {}) {
+  const label = "仅展示 · UID " + USER + " · " + detail;
+  const credentials = Buffer.from("aes-128-gcm:display-only").toString("base64url");
+  const uri = "ss://" + credentials + "@sync.invalid:1#" + encodeURIComponent(label);
+  const expected = {
+    "sync.yaml": "proxies:\n  - name: " + JSON.stringify(label) + "\n    type: reject\n",
+    "sync.txt": Buffer.from(uri).toString("base64"),
+  };
+  const etags = {};
+  for (const name of STATUS_FILES) {
+    const options = previous[name] ? { headers: { "if-none-match": previous[name] } } : {};
+    const res = await o.artifact(name, options);
+    assert.equal(res.status, 200);
+    assert.ok(res.body === expected[name], name + " must contain exactly one display-only node");
+    assert.match(res.headers.get("cache-control"), /no-store/);
+    assert.equal(res.headers.get("etag"), '"' + hash(res.body) + '"');
+    etags[name] = res.headers.get("etag");
+  }
+  return etags;
+}
 
 test("a real local Worker preserves complete, ordered rule subscriptions", { timeout: 180_000 }, async (t) => {
   const workdir = await mkdtemp(path.join(tmpdir(), "cva-rule-origin-test-"));
@@ -19,6 +66,26 @@ test("a real local Worker preserves complete, ordered rule subscriptions", { tim
   });
   await origin.initialize();
   await origin.start();
+
+  await t.test("read-only display nodes are available before any publication, with no fabricated timestamp", async () => {
+    const missing = await writerGet(origin);
+    assert.equal(missing.status, 404);
+    checkWriterHeaders(origin, missing, false);
+    const pending = await checkStatus(origin, "待首次同步");
+    const request = { version: "1", digest: signSnapshot(1, []).digest };
+    assert.equal((await confirm(origin, request)).status, 409);
+    for (const token of [undefined, origin.readToken, "incorrect-token", USER]) {
+      const res = await confirm(origin, request, { token });
+      assert.equal(res.status, 401);
+      for (const header of ["x-read-hash", "x-cva-sync-user", "x-cva-synced-at"]) assert.equal(res.headers.get(header), null);
+    }
+    for (const name of STATUS_FILES) {
+      assert.equal((await origin.artifact(name, { method: "PUT", body: "{}" })).status, 405);
+      assert.equal((await origin.request("/s/" + origin.writeToken + "/" + name)).status, 404);
+      assert.equal((await origin.artifact(name, { headers: { "if-none-match": pending[name] } })).status, 304);
+    }
+    checkWriterHeaders(origin, await writerGet(origin), false);
+  });
 
   if (process.env.CVA_TEST_CORE) {
     const { exercisePublisher } = await import("./desktop.mjs");
@@ -43,9 +110,12 @@ test("a real local Worker preserves complete, ordered rule subscriptions", { tim
     assert.equal((await origin.put("")).status, 400);
     const published = await origin.put(empty);
     assert.equal(published.status, 204);
-    assert.ok(published.headers.get("x-read-hash") === hash(origin.readToken), "Successful PUT must support credential pairing");
+    const stamp = checkWriterHeaders(origin, published);
+    await checkStatus(origin, "同步成功 " + displayTime(stamp) + " · v7 · 仅保护规则");
     assert.deepEqual(await origin.current(), empty);
-    assert.equal((await origin.put(empty)).status, 204);
+    const retry = await origin.put(empty);
+    assert.equal(retry.status, 204);
+    assert.equal(checkWriterHeaders(origin, retry), stamp);
     const direct = await origin.artifact("direct.yaml");
     assert.equal(direct.status, 200);
     assert.match(direct.body, /payload:\s*\[\]/);
@@ -114,7 +184,7 @@ test("a real local Worker preserves complete, ordered rule subscriptions", { tim
     third = signSnapshot(9, [route("direct.example"), route("proxy.example", "PROXY", 8443)]);
     assert.equal((await origin.put(third)).status, 204);
     artifacts = new Map();
-    for (const name of ["direct.yaml", "proxy.yaml", "shadow.conf"]) {
+    for (const name of ["direct.yaml", "proxy.yaml", "shadow.conf", ...STATUS_FILES]) {
       const get = await origin.artifact(name);
       assert.equal(get.status, 200);
       assert.ok(get.body.length > 0, "Published artifacts cannot be empty responses");
@@ -146,12 +216,64 @@ test("a real local Worker preserves complete, ordered rule subscriptions", { tim
     assert.equal((await origin.request("/v1/rules", { method: "POST", token: origin.writeToken })).status, 405);
   });
 
+  let confirmedAt;
+  await t.test("only an exact confirmation advances the clock, leaving snapshot bytes and rule ETags unchanged", async () => {
+    const pair = { version: "9", digest: third.digest };
+    const snapshot = await writerGet(origin);
+    const initial = checkWriterHeaders(origin, snapshot);
+    const etags = await checkStatus(origin, "同步成功 " + displayTime(initial) + " · v9");
+    // Labels have one-second precision. Even an implementation truncating
+    // UTC stamps to whole seconds must emit a new label after this boundary.
+    await delay(Math.max(0, Date.parse(initial) + 1100 - Date.now()));
+    for (const invalid of [
+      "", "null", "[]", "{", {}, { version: "9" }, { ...pair, version: 9 },
+      { ...pair, version: "9.0" }, { ...pair, version: "09" }, { ...pair, digest: "f".repeat(63) },
+      { ...pair, digest: "F".repeat(64) }, { ...pair, syncedAt: "2099-01-01T00:00:00Z" },
+      '{"version":"8",' + JSON.stringify(pair).slice(1),
+      '{"digest":"' + winner.digest + '",' + JSON.stringify(pair).slice(1),
+    ]) assert.equal((await confirm(origin, invalid)).status, 400);
+    assert.equal((await confirm(origin, pair, { headers: { "content-type": "text/plain" } })).status, 415);
+    assert.equal((await confirm(origin, JSON.stringify(pair).padEnd(1025))).status, 413);
+    assert.equal((await origin.request("/v1/rules/confirm", { token: origin.writeToken })).status, 405);
+    assert.equal((await confirm(origin, pair, { method: "PUT" })).status, 405);
+    for (const mismatch of [{ ...pair, version: "8" }, { ...pair, version: "10" }, { ...pair, digest: winner.digest }]) {
+      assert.equal((await confirm(origin, mismatch)).status, 409);
+    }
+    assert.equal((await origin.put(winner)).status, 409);
+    assert.equal(checkWriterHeaders(origin, await origin.put(third)), initial);
+    assert.equal(checkWriterHeaders(origin, await writerGet(origin)), initial);
+    assert.deepEqual(await checkStatus(origin, "同步成功 " + displayTime(initial) + " · v9"), etags);
+
+    const result = await confirm(origin, pair, { headers: { "content-type": "application/json; charset=utf-8" } });
+    assert.equal(result.status, 204);
+    assert.equal(result.body, "");
+    confirmedAt = checkWriterHeaders(origin, result);
+    assert.ok(Date.parse(confirmedAt) > Date.parse(initial));
+    const read = await writerGet(origin);
+    assert.equal(checkWriterHeaders(origin, read), confirmedAt);
+    assert.equal(read.body, snapshot.body);
+    assert.equal(read.headers.get("etag"), snapshot.headers.get("etag"));
+    assert.equal(checkWriterHeaders(origin, await origin.put(third)), confirmedAt);
+    await checkStatus(origin, "同步成功 " + displayTime(confirmedAt) + " · v9", etags);
+    for (const [name, prior] of artifacts) {
+      const current = await origin.artifact(name);
+      if (STATUS_FILES.includes(name)) {
+        assert.notEqual(current.headers.get("etag"), prior.etag);
+        artifacts.set(name, { body: current.body, etag: current.headers.get("etag") });
+      } else {
+        assert.ok(current.body === prior.body);
+        assert.equal(current.headers.get("etag"), prior.etag);
+      }
+    }
+  });
+
   await t.test("a new Wrangler process restores the same persisted snapshots and artifacts", async () => {
     const previousPid = origin.child.pid;
     await origin.stop();
     await origin.start();
     assert.notEqual(origin.child.pid, previousPid, "Persistence must be tested across different processes");
     assert.deepEqual(await origin.current(), third);
+    assert.equal(checkWriterHeaders(origin, await writerGet(origin)), confirmedAt);
     for (const [name, prior] of artifacts) {
       const current = await origin.artifact(name);
       assert.equal(current.status, 200);
@@ -164,7 +286,15 @@ test("a real local Worker preserves complete, ordered rule subscriptions", { tim
 
   await t.test("an explicit withdrawal atomically removes learned rules and survives another restart", async () => {
     const withdrawal = signSnapshot(10, [], OTHER_SCOPE);
-    assert.equal((await origin.put(withdrawal)).status, 204);
+    const prior = { version: String(third.version), digest: third.digest };
+    const [publication, concurrent] = await Promise.all([origin.put(withdrawal), confirm(origin, prior)]);
+    assert.equal(publication.status, 204);
+    // The old confirmation may commit first, but cannot overwrite a newer publication.
+    assert.ok([204, 409].includes(concurrent.status));
+    assert.equal((await confirm(origin, prior)).status, 409);
+    const stamp = checkWriterHeaders(origin, publication);
+    assert.equal(checkWriterHeaders(origin, await writerGet(origin)), stamp);
+    await checkStatus(origin, "同步成功 " + displayTime(stamp) + " · v10 · 仅保护规则");
     assert.deepEqual(await origin.current(), withdrawal);
     for (const name of ["direct.yaml", "proxy.yaml", "shadow.conf"]) {
       const response = await origin.artifact(name);
@@ -187,6 +317,12 @@ test("a real local Worker preserves complete, ordered rule subscriptions", { tim
     let current = await origin.request("/v1/rules", { token: origin.writeToken });
     assert.equal(current.status, 200);
     assert.ok(current.body === final, "The maximum uint64 version and its digest must survive without number rounding");
+    const digest = JSON.parse(final).digest;
+    assert.equal((await confirm(origin, { version: String(maximum - 1n), digest })).status, 409);
+    const confirmed = await confirm(origin, { version: String(maximum), digest });
+    assert.equal(confirmed.status, 204);
+    const stamp = checkWriterHeaders(origin, confirmed);
+    await checkStatus(origin, "同步成功 " + displayTime(stamp) + " · v" + maximum);
     assert.equal((await origin.put(final)).status, 204, "Identical maximum-version content is idempotent");
     assert.equal((await origin.put(signUint64JSON(maximum, [], OTHER_SCOPE))).status, 409);
     assert.equal((await origin.put(signUint64JSON(maximum - 1n, [], OTHER_SCOPE))).status, 409);

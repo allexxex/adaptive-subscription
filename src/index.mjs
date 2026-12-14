@@ -52,15 +52,16 @@ async function web(request, env, url) {
 }
 
 async function serveRules(request, env, url) {
-  const writer = url.pathname === '/v1/rules'
+  const confirm = url.pathname === '/v1/rules/confirm'
+  const writer = confirm || url.pathname === '/v1/rules'
   if (!legacyPair(env) && !hasMaster(env)) return unavailable()
   let name, token
   if (writer) {
     const auth = request.headers.get('Authorization') || ''
     token = auth.startsWith('Bearer ') ? auth.slice(7) : ''
-    name = 'snapshot'
+    name = confirm ? 'confirm' : 'snapshot'
   } else {
-    const match = /^\/s\/([A-Za-z0-9_-]{32,256})\/(direct\.yaml|proxy\.yaml|shadow\.conf)$/.exec(url.pathname)
+    const match = /^\/s\/([A-Za-z0-9_-]{32,256})\/(direct\.yaml|proxy\.yaml|shadow\.conf|sync\.yaml|sync\.txt)$/.exec(url.pathname)
     if (!match) return missing()
     token = match[1]
     name = match[2]
@@ -69,12 +70,12 @@ async function serveRules(request, env, url) {
   if (!id) return new Response(null, { status: writer ? 401 : 404 })
   const method = request.method
   const headers = new Headers({ 'X-Account': id, 'X-Proof': hash(token), 'X-Rule-Origin': url.origin })
-  for (const key of ['If-None-Match', 'Content-Encoding']) {
+  for (const key of ['If-None-Match', 'Content-Encoding', 'Content-Type']) {
     const value = request.headers.get(key)
     if (value) headers.set(key, value)
   }
   return accountObject(env, id).fetch('https://internal.invalid/' + name, {
-    method, headers, body: writer && method === 'PUT' ? request.body : undefined,
+    method, headers, body: writer && method === (confirm ? 'POST' : 'PUT') ? request.body : undefined,
   })
 }
 
@@ -82,7 +83,7 @@ async function route(request, env) {
   const url = new URL(request.url)
   if (url.protocol !== 'https:' && !(url.protocol === 'http:' && ['127.0.0.1', '[::1]'].includes(url.hostname))) return forbidden()
   if (url.pathname.startsWith('/api/')) return web(request, env, url)
-  if (url.pathname === '/v1/rules' || url.pathname.startsWith('/s/')) return serveRules(request, env, url)
+  if (url.pathname === '/v1/rules' || url.pathname === '/v1/rules/confirm' || url.pathname.startsWith('/s/')) return serveRules(request, env, url)
   const asset = assets.get(url.pathname)
   if (!asset || !['GET', 'HEAD'].includes(request.method)) return missing()
   return new Response(request.method === 'HEAD' ? null : asset[1], { headers: { 'Content-Type': asset[0] + '; charset=utf-8' } })

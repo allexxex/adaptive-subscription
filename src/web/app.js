@@ -8,7 +8,10 @@ const value = id => byId(id).value
 const text = (id, content) => { byId(id).textContent = content }
 const show = (id, visible) => { byId(id).hidden = !visible }
 const pageNames = new Map(Array.from(all('[data-view]'), node => [node.dataset.view, node.lastChild.textContent]))
-const secretFields = { readToken: 'read-key', writeToken: 'write-key', direct: 'direct-link', proxy: 'proxy-link', shadow: 'shadow-link' }
+const secretFields = {
+  readToken: 'read-key', writeToken: 'write-key', direct: 'direct-link', proxy: 'proxy-link', shadow: 'shadow-link',
+  sync: 'sync-link', syncShadow: 'sync-shadow-link',
+}
 let me, keys, invitation, currentView, pendingAction, retryCsrf
 let generation = 0, navigation = 0, disclosure = 0, listRequest = 0
 let cursors = [''], nextCursor = ''
@@ -105,7 +108,8 @@ function signOutLocal() {
   hideSensitive()
   for (const form of all('form')) form.reset()
   for (const id of ['users-list','account-name','account-role','account-initial','scope-summary','users-page','users-summary',
-    'upload-summary','pull-summary','rule-version','rule-count','updated-date','updated-time','publication-state','publication-detail','snapshot-badge']) text(id, '')
+    'upload-summary','pull-summary','download-interval','sync-user-id','synced-at','rule-version','rule-count',
+    'updated-date','updated-time','publication-state','publication-detail','snapshot-badge']) text(id, '')
   show('admin-nav', false)
   show('app-shell', false)
   show('auth-shell', true)
@@ -175,6 +179,16 @@ function updateRevoke() {
   byId('revoke-rules').disabled = !available || !byId('revoke-confirm').checked || mutations.has(byId('revoke-rules'))
   text('revoke-hint', available ? '将撤回版本 ' + me.version + '。' : '暂无需要撤回的规则。')
 }
+// The public UID is only a display value. Never substitute the internal account ID.
+function displayUid(uid) {
+  return typeof uid === 'string' && /^[A-F0-9]{12}$/.test(uid) ? uid : '—'
+}
+function beijingTime(utc) {
+  if (!utc) return ''
+  const time = Date.parse(utc)
+  if (!Number.isFinite(time)) return ''
+  return new Date(time + 8 * 3_600_000).toISOString().slice(0, 19).replace('T', ' ')
+}
 function applyAccount(data) {
   if (me && data.id !== me.id) {
     signOutLocal()
@@ -184,19 +198,23 @@ function applyAccount(data) {
   me = data
   const admin = me.role === 'admin'
   const empty = me.version === '0'
-  const state = empty ? '等待上传' : me.revoked ? '仅保护规则' : '已发布'
+  const protectedOnly = !empty && (me.revoked || me.count === 0)
+  const state = empty ? '等待上传' : protectedOnly ? '仅保护规则' : '已发布'
+  const synced = beijingTime(me.syncedAt)
+  text('sync-user-id', displayUid(me.syncUserId))
+  text('synced-at', empty ? '待首次同步' : synced ? synced + ' UTC+8' : '同步时间未知')
   text('account-name', me.username)
   text('account-initial', me.username[0])
   text('account-role', admin ? '管理员' : '成员')
   text('publication-state', state)
-  text('publication-detail', empty ? '请先连接桌面发布器' : me.revoked ? '客户端更新后生效' : '保留至新上传或主动撤回')
+  text('publication-detail', empty ? '请先连接桌面发布器' : protectedOnly ? '客户端更新后生效' : '保留至新上传或主动撤回')
   text('snapshot-badge', state)
-  byId('snapshot-badge').className = 'tag ' + (empty ? 'blue' : me.revoked ? 'amber' : 'green')
+  byId('snapshot-badge').className = 'tag ' + (empty ? 'blue' : protectedOnly ? 'amber' : 'green')
   text('rule-count', me.count.toLocaleString('zh-CN'))
   text('rule-version', me.version)
-  const updated = me.updated && new Date(me.updated)
-  text('updated-date', updated ? updated.toLocaleDateString('zh-CN') : '—')
-  text('updated-time', updated ? updated.toLocaleTimeString('zh-CN') + ' · 本地时间' : empty ? '未发布' : '旧版本未记录时间')
+  const updated = beijingTime(me.updated)
+  text('updated-date', updated ? updated.slice(0, 10) : '—')
+  text('updated-time', updated ? updated.slice(11) + ' · 北京时间' : empty ? '未发布' : '旧版本未记录时间')
   text('scope-summary', me.scope ? me.scope.slice(0, 10) + '…' + me.scope.slice(-6) : '—')
   text('upload-summary', me.uploadMinutes + ' 分钟')
   text('pull-summary', me.pullMinutes + ' 分钟')
@@ -411,19 +429,22 @@ function providerAction(action) {
       notice('import-notice', '请在已安装小火箭的 iPhone 或 iPad 上操作，也可按下方说明手动添加。', 'info')
       return
     }
-    const subscriptionUrl = action === 'rules' ? null : providerUrl(providerInput.value)
+    const subscriptionUrl = action === 'nodes' || action === 'config' ? providerUrl(providerInput.value) : null
     const providerMinutes = byId('provider-minutes').valueAsNumber
     if (action === 'config' && !byId('provider-minutes').reportValidity()) return
-    if (action !== 'nodes' && !keys) return keyDialog(action)
+    if (action !== 'nodes' && !keys) return keyDialog(action === 'sync' ? 'import-sync' : action)
     if (action === 'config') {
       const yaml = buildMihomoConfig({ subscriptionUrl, providerMinutes, pullMinutes: me.pullMinutes,
-        direct: keys.direct, proxy: keys.proxy })
+        direct: keys.direct, proxy: keys.proxy, sync: keys.sync })
       downloadYaml(yaml, 'adaptive-mihomo.yaml')
       notice('import-notice', '已生成私有配置。导入后选择「规则」模式，在「手选代理组」选择具体节点。')
     } else {
-      const uri = shadowrocketImport(action, action === 'nodes' ? subscriptionUrl : keys.shadow)
-      notice('import-notice', '请在小火箭中确认导入。若未唤起应用，请按下方步骤手动添加。', 'info')
-      // Never create a persistent link in the DOM for either capability.
+      const url = action === 'nodes' ? subscriptionUrl : action === 'sync' ? keys.syncShadow : keys.shadow
+      const uri = shadowrocketImport(action, url)
+      notice('import-notice', action === 'sync'
+        ? '在小火箭中单独添加状态订阅。请保留实际出口，切勿选用「仅展示」节点。若未唤起应用，可复制状态订阅链接手动添加。'
+        : '请在小火箭中确认导入。若未唤起应用，请按下方步骤手动添加。', 'info')
+      // Never create a persistent link in the DOM for a private URI.
       try { window.location.assign(uri) } catch {
         notice('import-notice', '当前浏览器无法打开小火箭，请按下方步骤手动添加。', 'error')
       }
@@ -440,8 +461,10 @@ byId('clear-provider').onclick = () => {
 }
 byId('import-shadow-nodes').onclick = () => providerAction('nodes')
 byId('import-shadow-rules').onclick = () => providerAction('rules')
+byId('import-shadow-sync').onclick = () => providerAction('sync')
 function keyAction(action) {
   if (!keys) return keyDialog(action)
+  if (action === 'import-sync') return providerAction('sync')
   if (action === 'config' || action === 'rules') return providerAction(action)
   if (action === 'download') {
     downloadYaml(keys.example, 'adaptive-rules.yaml')
@@ -483,7 +506,7 @@ submit('key-form', async () => {
     navigate('subscriptions')
   }
   keys = result
-  for (const [name, input] of Object.entries(secretFields)) byId(input).value = keys[name]
+  for (const [name, input] of Object.entries(secretFields)) byId(input).value = keys[name] || ''
   text('unlock-keys', '隐藏密钥')
   show('keys-panel', true)
   if (rotate) notify('轮换完成。请将新密钥和订阅地址更新到对应设备。')
@@ -533,14 +556,15 @@ function memberRow(member) {
   controls.append(change)
   const actions = element('td')
   actions.append(controls)
-  row.append(element('td', member.username), cell, element('td', new Date(member.created).toLocaleDateString('zh-CN')), actions)
+  row.append(element('td', member.username), element('td', displayUid(member.syncUserId), 'sync-uid'),
+    cell, element('td', beijingTime(member.created).slice(0, 10)), actions)
   return row
 }
 function memberTable(users) {
   if (!users.length) return element('p', '暂无成员。可以在上方创建第一份邀请。', 'empty')
   const table = element('table')
   const header = table.createTHead().insertRow()
-  for (const title of ['用户名', '状态', '创建日期', '操作']) header.append(element('th', title))
+  for (const title of ['用户名', '同步用户 ID', '状态', '创建日期', '操作']) header.append(element('th', title))
   const body = table.createTBody()
   for (const user of users) body.append(memberRow(user))
   return table

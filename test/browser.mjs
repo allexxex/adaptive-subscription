@@ -34,7 +34,9 @@ try {
   const desktop = { width: 1360, height: 900 };
   // LocalOrigin uses a temporary self-signed loopback certificate. The guard
   // below aborts every request outside that one HTTPS origin.
-  const context = await browser.newContext({ viewport: desktop, acceptDownloads: true, serviceWorkers: "block", ignoreHTTPSErrors: true });
+  const context = await browser.newContext({
+    viewport: desktop, timezoneId: "UTC", acceptDownloads: true, serviceWorkers: "block", ignoreHTTPSErrors: true,
+  });
   let blocked = 0, pageErrors = 0, requests = 0;
   await context.route("**/*", async (route) => {
     const req = route.request();
@@ -82,7 +84,8 @@ try {
   }
   async function masked() {
     assert.ok(await id("keys-panel").isHidden() && await id("invitation-result").isHidden());
-    for (const field of ["read-key", "write-key", "direct-link", "proxy-link", "shadow-link", "invitation-token", "provider-url"]) {
+    for (const field of ["read-key", "write-key", "direct-link", "proxy-link", "shadow-link", "sync-link",
+      "sync-shadow-link", "invitation-token", "provider-url"]) {
       assert.ok(!(await id(field).inputValue()), "Private field retained its value");
     }
     assert.ok(await page.evaluate(() => !localStorage.length && !sessionStorage.length &&
@@ -95,6 +98,7 @@ try {
     await masked();
     assert.ok(await id("app-shell").isHidden() && await id("retry-logout").isHidden());
     assert.ok(!(await id("account-name").textContent()) && !(await id("users-list").textContent()));
+    assert.ok(!(await id("sync-user-id").textContent()) && !(await id("synced-at").textContent()));
     assert.ok(!(await context.cookies(origin.base)).some((cookie) => cookie.httpOnly));
   }
   async function login(name, password) {
@@ -123,6 +127,9 @@ try {
   await submit("bootstrap");
   await shown("view-overview");
   assert.equal(await id("account-name").textContent(), "admin");
+  const adminUid = await id("sync-user-id").textContent();
+  assert.match(adminUid, /^[A-F0-9]{12}$/);
+  assert.equal(await id("synced-at").textContent(), "待首次同步");
   await masked();
   await fit("overview", true);
   await view("preferences");
@@ -142,6 +149,9 @@ try {
   assert.ok(invite.length >= 32);
   await id("reveal-invitation").click();
   await id("users-list").getByText(username, { exact: true }).waitFor();
+  const memberUid = await id("users-list").locator("td.sync-uid").textContent();
+  assert.match(memberUid, /^[A-F0-9]{12}$/);
+  assert.notEqual(memberUid, adminUid);
   await fit("members");
   await logout();
 
@@ -154,6 +164,7 @@ try {
   await submit("accept");
   await shown("view-overview");
   assert.equal(await id("account-name").textContent(), username);
+  assert.equal(await id("sync-user-id").textContent(), memberUid);
   assert.ok(await id("admin-nav").isHidden());
   step = "discover original subscription import and independent member clocks";
   await page.getByRole("link", { name: /导入原机场订阅/ }).click();
@@ -169,14 +180,20 @@ try {
   await page.waitForFunction(() => document.getElementById("pull-summary").textContent === "29 分钟");
   await logout();
   await login(username, member);
+  assert.equal(await id("sync-user-id").textContent(), memberUid);
   assert.equal(await id("upload-summary").textContent(), "7 分钟");
   assert.equal(await id("pull-summary").textContent(), "29 分钟");
   await view("subscriptions");
   assert.equal(await id("download-interval").textContent(), "29 分钟");
   await masked();
-  await unlock(member);
+  step = "copy independent Shadowrocket status subscription after password verification";
+  await page.locator('[data-link-copy="syncShadow"]').click();
+  await fill("key-password", member);
+  await id("key-submit").click();
+  await shown("keys-panel");
   const memberRead = await id("read-key").inputValue();
   assert.ok(memberRead);
+  assert.ok(await page.evaluate(() => navigator.clipboard.readText()) === origin.base + "/s/" + memberRead + "/sync.txt");
   await fill("provider-url", provider);
   await view("security");
   await masked();
@@ -184,6 +201,7 @@ try {
   await logout();
 
   await login("admin", admin);
+  assert.equal(await id("sync-user-id").textContent(), adminUid);
   assert.ok((await id("upload-summary").textContent()).includes("11"));
   assert.ok((await id("pull-summary").textContent()).includes("17"));
   await view("subscriptions");
@@ -193,15 +211,25 @@ try {
   await unlock(admin);
   const read = await id("read-key").inputValue(), write = await id("write-key").inputValue();
   assert.ok(read && write && new Set([memberRead, read, write]).size === 3);
-  await page.locator('[data-link-copy="shadow"]').click();
-  assert.ok(await page.evaluate(() => navigator.clipboard.readText()) === origin.base + "/s/" + read + "/shadow.conf");
+  for (const [key, field, file] of [
+    ["shadow", "shadow-link", "shadow.conf"], ["sync", "sync-link", "sync.yaml"], ["syncShadow", "sync-shadow-link", "sync.txt"],
+  ]) {
+    await page.locator('[data-link-copy="' + key + '"]').click();
+    const link = origin.base + "/s/" + read + "/" + file;
+    assert.ok(await page.evaluate(() => navigator.clipboard.readText()) === link);
+    assert.ok(await id(field).inputValue() === link);
+  }
+  await id("copy-example").click();
+  const example = await page.evaluate(() => navigator.clipboard.readText());
+  assert.ok(example.includes("/s/" + read + "/sync.yaml") && example.includes("同步状态（仅展示）"));
+  assert.ok(!example.includes(write) && !example.includes(memberRead));
   await fit("subscriptions");
 
   step = "local provider import";
   const before = requests;
   await fill("provider-url", provider);
   await fill("provider-minutes", "23");
-  for (const button of ["import-shadow-nodes", "import-shadow-rules"]) {
+  for (const button of ["import-shadow-nodes", "import-shadow-rules", "import-shadow-sync"]) {
     await id(button).click();
     assert.ok((await id("import-notice").textContent()).includes("iPhone"));
   }
@@ -211,6 +239,8 @@ try {
   assert.ok(yaml.includes("name: 手选代理组") && yaml.includes("type: select") && yaml.includes("MATCH,手选代理组"));
   assert.ok(yaml.includes("proxies: [REJECT]") && yaml.includes("use: [original-subscription]"));
   assert.ok(yaml.includes("store-selected: false") && !yaml.includes("url-test"));
+  assert.ok(yaml.includes("/s/" + read + "/sync.yaml") && yaml.includes("同步状态（仅展示）"));
+  assert.ok(!yaml.split("\nrules:\n")[1].includes("同步状态"));
   assert.ok(/interval:\s*1380\b/.test(yaml) && /interval:\s*1020\b/.test(yaml));
   assert.ok(yaml.includes(read) && !yaml.includes(write) && !yaml.includes(memberRead) && !yaml.includes(admin));
   assert.equal(requests, before, "Config generation must stay in the browser");
@@ -242,16 +272,33 @@ try {
 
   step = "publication status and withdrawal";
   const published = signSnapshot(1, [route("site.example")]);
-  assert.equal((await origin.put(published, { token: write })).status, 204);
+  const publishedResponse = await origin.put(published, { token: write });
+  assert.equal(publishedResponse.status, 204);
+  assert.equal(publishedResponse.headers.get("x-cva-sync-user"), adminUid);
+  const beijing = response => new Date(Date.parse(response.headers.get("x-cva-synced-at")) + 28_800_000)
+    .toISOString().slice(0, 19).replace("T", " ") + " UTC+8";
   await id("refresh-account").click();
   await page.waitForFunction(() => document.getElementById("rule-version").textContent === "1");
   assert.equal(await id("rule-count").textContent(), "1");
+  assert.equal(await id("synced-at").textContent(), beijing(publishedResponse));
+  const updated = await id("updated-time").textContent();
+  const confirmed = await origin.request("/v1/rules/confirm", {
+    method: "POST", token: write, body: JSON.stringify({ version: "1", digest: published.digest }),
+  });
+  assert.equal(confirmed.status, 204);
+  await id("refresh-account").click();
+  await page.waitForFunction(() => !document.getElementById("refresh-account").disabled);
+  assert.equal(await id("synced-at").textContent(), beijing(confirmed));
+  assert.equal(await id("updated-time").textContent(), updated);
+  assert.equal(await id("rule-version").textContent(), "1");
+  await fit("synced");
   await view("security");
   assert.ok(await id("revoke-rules").isDisabled());
   await id("revoke-confirm").check();
   await id("revoke-rules").click();
   await page.waitForFunction(() => document.getElementById("rule-version").textContent === "2");
   assert.equal(await id("rule-count").textContent(), "0");
+  assert.equal(await id("publication-state").textContent(), "仅保护规则");
   assert.ok(await id("revoke-rules").isDisabled());
   step = "rotate read key";
   await id("rotate-keys").click();
@@ -261,6 +308,12 @@ try {
   await shown("keys-panel");
   assert.ok((await id("read-key").inputValue()) !== read && (await id("write-key").inputValue()) === write);
   assert.equal((await origin.request("/s/" + read + "/direct.yaml")).status, 404);
+  assert.equal(await id("sync-user-id").textContent(), adminUid);
+  const newRead = await id("read-key").inputValue();
+  for (const [field, file] of [["sync-link", "sync.yaml"], ["sync-shadow-link", "sync.txt"]]) {
+    assert.equal((await origin.request("/s/" + read + "/" + file)).status, 404);
+    assert.ok(await id(field).inputValue() === origin.base + "/s/" + newRead + "/" + file);
+  }
   await fill("provider-url", provider);
   await logout();
   await page.reload();
@@ -268,7 +321,7 @@ try {
   await masked();
   assert.equal(blocked, 0, "Unexpected external or private request");
   assert.equal(pageErrors, 0, "Uncaught page exception");
-  console.log("PASS isolated Edge UI, account switch, preferences, private YAML download, cleared credentials, 1360px and 390px");
+  console.log("PASS isolated Edge UI, member UIDs, Beijing sync time, status links, account switch, preferences, private YAML, cleared credentials, 1360px and 390px");
 } catch (error) {
   // Browser diagnostics may quote the contents of a form field.
   const line = /browser\.mjs:(\d+:\d+)/.exec(error.stack)?.[1] || "unknown";

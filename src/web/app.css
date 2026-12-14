@@ -33,6 +33,23 @@ a:focus-visible,button:focus-visible,select:focus-visible{outline:3px solid #406
  .sidebar nav a{min-height:38px;flex-shrink:0}
  .auth-tabs{gap:18px}
 }
+.sync-strip{display:grid;grid-template-columns:auto auto 1fr;align-items:center;gap:24px;padding:18px 24px;margin-bottom:18px;background:#f1f5ff;color:#435677;border-radius:var(--radius);border:1px solid #dce6fc}
+.sync-strip span{font-size:12px}
+.sync-strip strong{display:block;margin-top:5px;color:#223764;font-size:15px;font-variant-numeric:tabular-nums}
+.sync-uid{font-family:ui-monospace,Consolas,monospace;letter-spacing:.06em;white-space:nowrap}
+.sync-strip p{font-size:12px;line-height:1.75;margin:0;padding-left:20px;border-left:1px solid #cedaf3}
+.sync-info{padding:16px 18px;border-radius:12px;background:#f6f8fe}
+.sync-info h3{margin-bottom:8px}
+.sync-info p{margin-bottom:12px}
+#users-list table{min-width:570px}
+@media(max-width:1000px){
+ .sync-strip{grid-template-columns:auto 1fr;gap:12px 24px}
+ .sync-strip p{grid-column:1/-1;border:0;padding:0}
+}
+@media(max-width:610px){
+ .sync-strip{grid-template-columns:1fr;padding:16px}
+ .sync-info .button{white-space:normal}
+}
 /* The provider URL is entered locally, separately from all account forms. */
 .provider-inputs{display:grid;grid-template-columns:minmax(0,1fr) minmax(145px, .35fr);gap:18px}
 .provider-inputs .field{margin:0 0 8px}

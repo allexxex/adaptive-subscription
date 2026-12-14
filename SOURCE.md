@@ -18,10 +18,15 @@
 | [src/security.mjs](src/security.mjs)、[src/directory.mjs](src/directory.mjs) | 账号标识、密钥派生、口令校验、用户名目录和来源限流 |
 | [src/account.mjs](src/account.mjs) | 每账号独立的 SQLite 对象，处理登录、会话、邀请、状态和周期偏好 |
 | [src/snapshots.mjs](src/snapshots.mjs) | 核对权限、版本和摘要，原子写入当前快照及渲染文件，支持旧数据 |
+| [src/sync.mjs](src/sync.mjs)、[test/sync.test.mjs](test/sync.test.mjs) | 生成展示 ID 和独立状态节点，使用内存 SQLite 和暂停上传测试确认的并发保护 |
 | [src/protocol.mjs](src/protocol.mjs) | 规范化、uint64 版本、摘要校验、Mihomo 与 Shadowrocket 规则渲染 |
 | [test/local-origin.mjs](test/local-origin.mjs) | 使用临时目录、随机测试凭据、回环网络和本地 Wrangler 的测试工具 |
 
 ## 测试来源与复核
+
+**同步状态。** 展示 ID 取 `SHA256("cva-sync-user-v1:" + account.id)` 的前 12 位大写十六进制字符。短 ID 仅供显示，不用于鉴权或对象寻址。每个现有对象按需增加单行 `confirmation` 表，以版本和摘要关联当前快照。新版本直接采用发布事务的 `publication.updated`。旧版 v1 缺失的时间不补写当前时间。确认只变更关联时间，不重新签名或改写快照。状态文件在读取鉴权后生成，ETag 根据实际返回字节计算。同一秒内重复确认可显示相同时间并返回相同 ETag。
+
+**客户端边界。** `sync.yaml` 只有一项 `type: reject`，没有服务器或端口。`sync.txt` 将一条 SIP002 URI 以标准 Base64 封装，使用固定占位值 `aes-128-gcm:display-only`、`sync.invalid:1` 与百分号编码的标签。二者均无实际节点数据。状态节点是单独的订阅，不能推断手机已经同步规则。
 
 **旧版迁移。** [test/fixtures/v1.mjs](test/fixtures/v1.mjs) 保存本仓库初始提交的 `src/index.mjs`，增加来源注释并调整协议模块的相对路径。它复用当前协议模块，供本地测试建立 v1 的存储结构和已有数据。该文件不是生产入口。迁移请保留原有类、绑定及对象名。
 
@@ -41,7 +46,7 @@
 
 本地模拟不能证明线上配额、iOS 后台更新、设备选路和真实节点效果。请在自己的测试部署及设备上分别验证。
 
-编排层可直接从 `src/web/subscription.js` 导入 `buildMihomoConfig({subscriptionUrl,providerMinutes,pullMinutes,proxy,direct})`，返回网站用于下载的同一份 YAML 字符串。输入合成 HTTPS 机场地址、两个整数分钟数、同账号的 `proxy.yaml` 和 `direct.yaml` 完整链接。仅本地回环测试允许规则源使用 HTTP。选择组名固定为 `手选代理组`，节点提供器为 `original-subscription`，两个规则提供器为 `cva-subbridge-proxy` 和 `cva-subbridge-direct`。只在隔离配置下启动测试内核，先核对默认拒绝，再手选模拟节点，分别更新节点和规则，观察请求实际出口。
+编排层可从 `src/web/subscription.js` 导入 `buildMihomoConfig({subscriptionUrl,providerMinutes,pullMinutes,proxy,direct,sync})`。输入合成 HTTPS 机场地址、两个整数分钟数、同账号的 `proxy.yaml`、`direct.yaml` 和 `sync.yaml` 完整链接。省略 `sync` 时从同一规则根地址推导。仅本地回环测试允许规则源使用 HTTP。手选代理组使用 `original-subscription`，两个规则提供器为 `cva-subbridge-proxy` 和 `cva-subbridge-direct`。测试时核对 `cva-sync-status` 仅由展示组使用。只在隔离配置下启动测试内核，先核对默认拒绝，再手选模拟节点，分别更新节点、规则及状态，观察请求实际出口。
 
 ## 独立源码包
 

@@ -103,7 +103,7 @@ export function canonical(snapshot) {
 
 // JSON.parse already checks syntax. This fallback rejects duplicate decoded
 // keys and number spellings Go cannot unmarshal into integer fields.
-function scanJSON(text) {
+function scanJSON(text, requireNumericVersion = true) {
   let offset = 0
   let version
   const space = () => { while (/[\t\n\r ]/.test(text[offset] || 'x')) offset++ }
@@ -157,8 +157,19 @@ function scanJSON(text) {
     } else if (field === 'count' && !/^-?(0|[1-9][0-9]*)$/.test(literal)) invalid('integer')
   }
   value(0); space()
-  if (offset !== text.length || version === undefined) invalid('JSON boundary')
+  if (offset !== text.length || (requireNumericVersion && version === undefined)) invalid('JSON boundary')
   return version
+}
+
+// Confirmation uses a string so every uint64 value survives JS round trips.
+// Reuse the snapshot scanner to reject duplicate keys, including escaped ones.
+export function parseConfirmation(text) {
+  const value = JSON.parse(text)
+  if (!objectFields(value, ['version', 'digest']) ||
+      typeof value.version !== 'string' || !/^[1-9][0-9]{0,19}$/.test(value.version) || BigInt(value.version) > MAX_VERSION ||
+      typeof value.digest !== 'string' || !hexDigest.test(value.digest)) invalid('confirmation')
+  scanJSON(text, false)
+  return value
 }
 
 export async function sha256(text) {

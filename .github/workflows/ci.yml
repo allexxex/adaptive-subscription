@@ -31,5 +31,9 @@ jobs:
         run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Bundle locally with Wrangler dry run
         run: npm run check
-      - name: Run serial tests with temporary local state
+      - name: Check browser script syntax
+        run: |
+          node --check src/web/app.js
+          node --check test/browser.mjs
+      - name: Test accounts, sync status, concurrent updates and subscriptions serially
         run: npm test

@@ -4,11 +4,32 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { syncProviderLines, syncGroupLines } from "../src/web/subscription.js";
 import { availablePort, hash, LocalOrigin, route, signSnapshot, signUint64JSON, waitForExit } from "./local-origin.mjs";
 
 const secret = () => randomBytes(32).toString("hex");
 const identity = (username) => ({ username, password: secret() });
 const timeout = 240_000;
+const syncId = (id) => hash("cva-sync-user-v1:" + id).slice(0, 12).toUpperCase();
+const statusFiles = ["sync.yaml", "sync.txt"];
+
+function confirm(client, version, digest) {
+  return client.request("/v1/rules/confirm", {
+    method: "POST", token: client.writeToken, body: JSON.stringify({ version, digest }),
+  });
+}
+
+async function privateStatus(client, id, expected) {
+  for (const file of statusFiles) {
+    const response = await client.artifact(file);
+    assert.equal(response.status, 200);
+    const decoded = file === "sync.txt"
+      ? decodeURIComponent(Buffer.from(response.body, "base64").toString().split("#")[1])
+      : response.body;
+    assert.ok(decoded.includes("仅展示 · UID " + syncId(id) + " · " + expected));
+    for (const value of [id, client.readToken, client.writeToken]) assert.ok(!decoded.includes(value));
+  }
+}
 
 async function local(t, { legacy = false, https = false } = {}) {
   const dir = await mkdtemp(path.join(tmpdir(), "cva-accounts-test-"));
@@ -69,6 +90,8 @@ async function signedIn(origin, response) {
   const cookie = value.split(";")[0];
   const profile = await me(origin, { cookie });
   assert.ok(profile.csrf && profile.id && !("readToken" in profile) && !("writeToken" in profile));
+  assert.equal(profile.syncUserId, syncId(profile.id));
+  assert.equal(typeof profile.syncedAt, "string");
   return { cookie, csrf: profile.csrf, id: profile.id };
 }
 
@@ -92,11 +115,18 @@ async function keys(origin, session, password, kind) {
     ? await post(origin, "rotate", { password, kind }, session)
     : await post(origin, "keys", { password }, session);
   assert.ok(result.writeToken && result.readToken && result.writeToken !== result.readToken);
-  for (const [item, file] of [["direct", "direct.yaml"], ["proxy", "proxy.yaml"], ["shadow", "shadow.conf"]]) {
+  for (const [item, file] of [["direct", "direct.yaml"], ["proxy", "proxy.yaml"], ["shadow", "shadow.conf"],
+    ["sync", "sync.yaml"], ["syncShadow", "sync.txt"]]) {
     assert.ok(result[item] === origin.base + "/s/" + result.readToken + "/" + file);
   }
   assert.ok(result.example.includes(result.proxy) && result.example.includes(result.direct));
   assert.ok(result.example.includes("手选代理组") && !result.example.includes(result.writeToken));
+  const { pullMinutes } = await me(origin, session);
+  assert.ok(result.example.includes(syncProviderLines(result.sync, pullMinutes).join("\n")));
+  assert.ok(result.example.includes(syncGroupLines().join("\n")));
+  const rules = result.example.split("\nrules:\n")[1];
+  assert.ok(rules?.includes("MATCH,手选代理组") && !/cva-sync-status|同步状态/.test(rules));
+  assert.ok(!result.example.includes(result.syncShadow));
   // Reuse the protocol fixture with a member's credentials without mutating the admin.
   return Object.assign(Object.create(origin), result);
 }
@@ -110,11 +140,16 @@ async function expectVersion(client, version) {
 }
 
 async function denied(client) {
-  for (const res of [await client.request("/v1/rules", { token: client.writeToken }), await client.put(signSnapshot(99, []))]) {
+  for (const res of [await client.request("/v1/rules", { token: client.writeToken }), await client.put(signSnapshot(99, [])),
+    await confirm(client, "10", signSnapshot(10, [route("a.example")]).digest)]) {
     assert.equal(res.status, 401);
     assert.equal(res.headers.get("x-read-hash"), null);
+    assert.equal(res.headers.get("x-cva-sync-user"), null);
+    assert.equal(res.headers.get("x-cva-synced-at"), null);
   }
-  assert.equal((await client.artifact("shadow.conf", { headers: { "if-none-match": "*" } })).status, 404);
+  for (const name of ["shadow.conf", ...statusFiles]) {
+    assert.equal((await client.artifact(name, { headers: { "if-none-match": "*" } })).status, 404);
+  }
 }
 
 test("migration keeps legacy SQLite rules and credentials until their separate rotations", { timeout }, async (t) => {
@@ -129,7 +164,10 @@ test("migration keeps legacy SQLite rules and credentials until their separate r
   await o.secrets({ accounts: false });
   await o.start();
   await json(api(o, "session"), 503);
-  assert.ok((await expectVersion(o, String(version))).body === original);
+  const legacy = await expectVersion(o, String(version));
+  assert.ok(legacy.body === original);
+  assert.equal(legacy.headers.get("x-cva-synced-at"), null);
+  await privateStatus(o, "0".repeat(32), "同步时间未知 · v" + version);
   await o.stop();
   await o.secrets();
   await o.start();
@@ -141,13 +179,30 @@ test("migration keeps legacy SQLite rules and credentials until their separate r
   assert.equal(profile.version, String(version));
   assert.equal(profile.count, 1);
   assert.equal(profile.scope, JSON.parse(original).scope);
+  assert.equal(profile.syncUserId, legacy.headers.get("x-cva-sync-user"));
+  assert.equal(profile.syncedAt, "");
   assert.ok(profile.legacyRead && profile.legacyWrite);
   const first = await keys(o, session, admin.password);
   assert.ok(first.readToken === o.readToken && first.writeToken === o.writeToken);
   assert.equal((await o.put(original)).status, 204);
+  assert.equal((await me(o, session)).syncedAt, "", "An idempotent retry must not invent a legacy sync time");
+  await privateStatus(first, session.id, "同步时间未知 · v" + version);
+  const confirmed = await confirm(first, String(version), JSON.parse(original).digest);
+  assert.equal(confirmed.status, 204);
+  const stamp = confirmed.headers.get("x-cva-synced-at");
+  assert.ok(Number.isFinite(Date.parse(stamp)));
+  assert.equal(confirmed.headers.get("x-cva-sync-user"), profile.syncUserId);
+  const after = await me(o, session);
+  assert.equal(after.syncedAt, stamp);
+  assert.equal(after.updated, profile.updated);
+  assert.ok((await o.artifact("shadow.conf")).body === old.body);
+  await privateStatus(first, session.id, "同步成功");
   const rotated = await keys(o, session, admin.password, "read");
   assert.ok(rotated.readToken !== first.readToken && rotated.writeToken === first.writeToken);
-  assert.equal((await first.artifact("shadow.conf", { headers: { "if-none-match": "*" } })).status, 404);
+  for (const name of ["shadow.conf", ...statusFiles]) {
+    assert.equal((await first.artifact(name, { headers: { "if-none-match": "*" } })).status, 404);
+  }
+  await privateStatus(rotated, session.id, "同步成功");
   assert.ok((await expectVersion(rotated, String(version))).body === original);
   const fresh = await rotated.artifact("shadow.conf", { headers: { "if-none-match": old.headers.get("etag") } });
   assert.equal(fresh.status, 200);
@@ -163,6 +218,9 @@ test("migration keeps legacy SQLite rules and credentials until their separate r
   const again = await login(o, admin);
   const current = await me(o, again);
   assert.ok(!current.legacyRead && !current.legacyWrite);
+  assert.equal(current.syncedAt, stamp);
+  assert.equal(current.syncUserId, profile.syncUserId);
+  await privateStatus(final, again.id, "同步成功");
   assert.ok((await expectVersion(final, String(version))).body === original);
   await json(api(o, "revoke", { version: String(version - 1n) }, again), 409);
   const revoke = () => api(o, "revoke", { version: String(version) }, again);
@@ -280,7 +338,18 @@ test("invitations isolate two members' publications and never grant administrato
   assert.ok(aliceClient.example.includes("interval: 1020\n"));
   assert.equal((await me(o, b)).pullMinutes, 60);
   assert.equal(new Set([aliceClient, bobClient, adminClient].flatMap((client) => [client.readToken, client.writeToken])).size, 6);
-  for (const client of [aliceClient, bobClient, adminClient]) await expectVersion(client, "0");
+  assert.equal(new Set([admin.id, a.id, b.id].map(syncId)).size, 3);
+  for (const [client, session] of [[aliceClient, a], [bobClient, b], [adminClient, admin]]) {
+    const missing = await expectVersion(client, "0");
+    assert.equal(missing.headers.get("x-cva-sync-user"), syncId(session.id));
+    assert.equal(missing.headers.get("x-cva-synced-at"), null);
+    assert.equal((await me(o, session)).syncedAt, "");
+    await privateStatus(client, session.id, "待首次同步");
+    for (const file of statusFiles) {
+      assert.equal((await client.request("/s/" + client.writeToken + "/" + file)).status, 404);
+      assert.equal((await client.request("/s/" + syncId(session.id) + "/" + file)).status, 404);
+    }
+  }
   if (process.env.CVA_TEST_CORE) {
     const { exercisePublisher } = await import("./desktop.mjs");
     await t.test("Go publisher accepts a member's generated token pair", async () => {
@@ -293,9 +362,31 @@ test("invitations isolate two members' publications and never grant administrato
   const other = signSnapshot(10, [route("b.example", "PROXY")]);
   const writes = await Promise.all([aliceClient.put(first), bobClient.put(other)]);
   assert.deepEqual(writes.map((r) => r.status), [204, 204]);
+  for (const [index, session] of [a, b].entries()) {
+    const profile = await me(o, session);
+    assert.equal(writes[index].headers.get("x-cva-sync-user"), syncId(session.id));
+    assert.equal(writes[index].headers.get("x-cva-synced-at"), profile.syncedAt);
+    assert.ok(Number.isFinite(Date.parse(profile.syncedAt)));
+  }
   assert.deepEqual(await aliceClient.current(), first);
   assert.deepEqual(await bobClient.current(), other);
   await expectVersion(adminClient, "0");
+  await privateStatus(adminClient, admin.id, "待首次同步");
+  await privateStatus(aliceClient, a.id, "同步成功");
+  await privateStatus(bobClient, b.id, "同步成功");
+  const alicePublication = await me(o, a);
+  const bobPublication = await me(o, b);
+  assert.equal((await confirm(aliceClient, "10", other.digest)).status, 409);
+  assert.equal((await confirm(adminClient, "10", first.digest)).status, 409);
+  assert.equal((await me(o, a)).syncedAt, alicePublication.syncedAt);
+  const accepted = await confirm(aliceClient, "10", first.digest);
+  assert.equal(accepted.status, 204);
+  assert.equal(accepted.headers.get("x-cva-sync-user"), syncId(a.id));
+  const confirmed = await me(o, a);
+  assert.equal(confirmed.syncedAt, accepted.headers.get("x-cva-synced-at"));
+  assert.equal(confirmed.updated, alicePublication.updated);
+  assert.equal((await me(o, b)).syncedAt, bobPublication.syncedAt);
+  assert.equal((await me(o, admin)).syncedAt, "");
   for (const [client, own, otherName] of [[aliceClient, "a.example", "b.example"], [bobClient, "b.example", "a.example"]]) {
     const file = await client.artifact("shadow.conf");
     assert.ok(file.body.includes(client.shadow) && file.body.includes(own) && !file.body.includes(otherName));
@@ -306,12 +397,14 @@ test("invitations isolate two members' publications and never grant administrato
   const members = await list();
   assert.equal(members.length, 2);
   for (const item of members) {
-    assert.deepEqual(Object.keys(item).sort(), ["created", "id", "state", "username"]);
+    assert.deepEqual(Object.keys(item).sort(), ["created", "id", "state", "syncUserId", "username"]);
+    assert.equal(item.syncUserId, syncId(item.id));
     assert.equal(item.state, "active");
     assert.ok(Number.isFinite(Date.parse(item.created)));
   }
   const replacement = await keys(o, a, alice.password, "both");
   await denied(aliceClient);
+  await privateStatus(replacement, a.id, "同步成功");
   assert.deepEqual(await replacement.current(), first);
   const setDisabled = (disabled) => post(o, "access", { id: a.id, disabled }, admin);
   await setDisabled(true);
@@ -324,9 +417,12 @@ test("invitations isolate two members' publications and never grant administrato
   await json(api(o, "me", undefined, a), 401);
   const live = await login(o, alice);
   assert.equal(live.id, a.id);
+  assert.equal((await me(o, live)).syncedAt, confirmed.syncedAt);
+  await privateStatus(replacement, a.id, "同步成功");
   assert.deepEqual(await replacement.current(), first);
   await post(o, "revoke", { version: "10" }, live);
   assert.deepEqual((await replacement.current()).rules, []);
+  assert.ok((await replacement.artifact("sync.yaml")).body.includes("v11 · 仅保护规则"));
   assert.deepEqual(await bobClient.current(), other);
   await o.stop();
   await o.secrets({ bootstrap: false });

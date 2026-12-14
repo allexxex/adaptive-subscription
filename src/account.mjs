@@ -5,6 +5,7 @@ import {
   tokenFor, unauthorized, unavailable, usernamePattern, validId, validPassword,
 } from './security.mjs'
 import { Snapshots } from './snapshots.mjs'
+import { syncUserId } from './sync.mjs'
 
 const SESSION_LIMIT = 8
 const MAX_ERRORS = 6
@@ -21,7 +22,16 @@ function keyResponse(env, a, origin) {
   const direct = root + 'direct.yaml'
   const proxy = root + 'proxy.yaml'
   const shadow = root + 'shadow.conf'
-  const example = ['# 合并进自己的配置，将「手选代理组」替换为已有出口，手动规则放前面。', 'rule-providers:']
+  const sync = root + 'sync.yaml'
+  const syncShadow = root + 'sync.txt'
+  const example = [
+    '# 合并到同名配置项，将「手选代理组」替换为已有出口，手动规则放前面。',
+    '# 现有组须显式指定机场来源。不要用 include-all 或 include-all-providers 纳入展示节点。',
+    'proxy-providers:', '  cva-sync-status:', '    type: http', '    url: ' + JSON.stringify(sync),
+    '    interval: ' + a.pull * 60, '    proxy: DIRECT', '    health-check:', '      enable: false',
+    'proxy-groups:', '  - name: 同步状态（仅展示）', '    type: select', '    use: [cva-sync-status]',
+    'rule-providers:',
+  ]
   for (const [key, url] of [['proxy', proxy], ['direct', direct]]) {
     example.push('  cva-subbridge-' + key + ':', '    type: http', '    behavior: classical', '    format: yaml',
       '    url: ' + JSON.stringify(url), '    interval: ' + a.pull * 60)
@@ -29,7 +39,7 @@ function keyResponse(env, a, origin) {
   }
   example.push('rules:', '  - RULE-SET,cva-subbridge-proxy,手选代理组,no-resolve',
     '  - RULE-SET,cva-subbridge-direct,DIRECT,no-resolve', '  - MATCH,手选代理组', '')
-  return Response.json({ readToken, writeToken, direct, proxy, shadow, example: example.join('\n') })
+  return Response.json({ readToken, writeToken, direct, proxy, shadow, sync, syncShadow, example: example.join('\n') })
 }
 
 export class RuleOrigin extends DurableObject {
@@ -68,7 +78,7 @@ export class RuleOrigin extends DurableObject {
   // Account reports intentionally omit tokens, preferences and routing history.
   report() {
     const a = this.account()
-    return a ? { id: a.id, username: a.username, state: a.state, created: a.created } : null
+    return a ? { id: a.id, syncUserId: syncUserId(a.id), username: a.username, state: a.state, created: a.created } : null
   }
 
   offer(id, username) {
@@ -175,7 +185,7 @@ export class RuleOrigin extends DurableObject {
     const csrf = this.csrf(meta)
     if (action === 'me') {
       return Response.json({ username: a.username, id: a.id, role: a.id === ADMIN ? 'admin' : 'user',
-        csrf, uploadMinutes: a.upload, pullMinutes: a.pull, ...this.snapshots.status(),
+        csrf, syncUserId: syncUserId(a.id), uploadMinutes: a.upload, pullMinutes: a.pull, ...this.snapshots.status(),
         legacyRead: a.read === 'legacy', legacyWrite: a.write === 'legacy' })
     }
     if (action !== 'users' && !equal(meta.csrf, csrf)) return forbidden()
