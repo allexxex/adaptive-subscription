@@ -1,3 +1,4 @@
+import { feedController } from './feed.js'
 import { buildMihomoConfig, providerUrl, shadowrocketImport } from './subscription.js'
 
 // This page keeps account data in memory. No secrets travel in navigation
@@ -16,6 +17,7 @@ let me, keys, invitation, currentView, pendingAction, retryCsrf
 let generation = 0, navigation = 0, disclosure = 0, listRequest = 0
 let cursors = [''], nextCursor = ''
 const mutations = new Set()
+const feeds = feedController({ api, submit, run, copy, notify, keyDialog, explain, account: () => me, beijingTime })
 
 function notice(id, message = '', kind = '') {
   const box = byId(id)
@@ -29,9 +31,10 @@ function notify(message, kind) {
 }
 
 class RequestError extends Error {
-  constructor(message, status = 0) {
+  constructor(message, status = 0, code) {
     super(message)
     this.status = status
+    this.code = code
   }
 }
 async function api(action, body, csrf = me?.csrf) {
@@ -52,7 +55,7 @@ async function api(action, body, csrf = me?.csrf) {
   }
   if (!response.ok) {
     const wait = Number(response.headers.get('Retry-After'))
-    throw new RequestError((data.error || '请求失败') + (wait > 0 ? '（约 ' + wait + ' 秒）' : ''), response.status)
+    throw new RequestError((data.error || '请求失败') + (wait > 0 ? '（约 ' + wait + ' 秒）' : ''), response.status, data.code)
   }
   return data
 }
@@ -63,7 +66,7 @@ function clearKeys() {
   notice('import-notice')
   for (const input of Object.values(secretFields)) byId(input).value = ''
   show('keys-panel', false)
-  text('unlock-keys', '验证密码并查看')
+  text('unlock-keys', '查看桌面密钥')
 }
 function clearInvite() {
   invitation = null
@@ -82,6 +85,8 @@ function closeDialog() {
   notice('key-error')
 }
 function hideSensitive() {
+  feeds.clear()
+  byId('advanced-import').open = false
   closeDialog()
   clearKeys()
   clearInvite()
@@ -257,6 +262,7 @@ function navigate(view) {
   byId('revoke-confirm').checked = false
   updateRevoke()
   if (view === 'admin') loadUsers([''])
+  if (view === 'subscriptions') feeds.load()
   window.scrollTo(0, 0)
 }
 async function restore() {
@@ -401,6 +407,14 @@ function keyDialog(action) {
   show('rotation-confirm-row', rotate)
   byId('rotation-confirm').required = rotate
   text('key-submit', rotate ? '确认轮换' : '验证并继续')
+  if (action.startsWith('feed-')) {
+    const remove = action === 'feed-delete', renew = action === 'feed-renew'
+    text('key-dialog-title', remove ? '删除订阅' : renew ? '重置订阅链接' : '验证密码')
+    text('key-dialog-description', remove || renew
+      ? '旧链接将立即失效。' + (remove ? '清除本站保存的机场地址，保留已上传规则。' : '请在设备上重新导入新链接。')
+      : '验证后 30 分钟内可继续生成订阅和查看密钥。')
+    text('key-submit', remove ? '确认删除' : renew ? '确认重置' : '验证并继续')
+  }
   byId('key-dialog').showModal()
   byId('key-password').focus()
 }
@@ -408,7 +422,22 @@ byId('key-dialog').oncancel = event => { event.preventDefault(); closeDialog() }
 byId('close-key-dialog').onclick = closeDialog
 byId('rotate-keys').onclick = () => keyDialog('rotate')
 byId('hide-keys').onclick = clearKeys
-byId('unlock-keys').onclick = () => keys ? clearKeys() : keyDialog('unlock')
+byId('unlock-keys').onclick = () => keys ? clearKeys() : requestKeys('unlock')
+
+function requestKeys(action) {
+  if (mutations.has(byId('unlock-keys'))) return
+  const ticket = ++disclosure
+  return run(byId('unlock-keys'), async () => {
+    try {
+      const result = await api('keys', {})
+      if (ticket === disclosure && !document.hidden) useKeys(result, action, false)
+    } catch (error) {
+      if (ticket !== disclosure || document.hidden) return
+      if (error.code === 'REAUTH_REQUIRED') return keyDialog(action)
+      throw error
+    }
+  })
+}
 
 function downloadYaml(contents, name) {
   const url = URL.createObjectURL(new Blob([contents], { type: 'application/yaml;charset=utf-8' }))
@@ -432,7 +461,7 @@ function providerAction(action) {
     const subscriptionUrl = action === 'nodes' || action === 'config' ? providerUrl(providerInput.value) : null
     const providerMinutes = byId('provider-minutes').valueAsNumber
     if (action === 'config' && !byId('provider-minutes').reportValidity()) return
-    if (action !== 'nodes' && !keys) return keyDialog(action === 'sync' ? 'import-sync' : action)
+    if (action !== 'nodes' && !keys) return requestKeys(action === 'sync' ? 'import-sync' : action)
     if (action === 'config') {
       const yaml = buildMihomoConfig({ subscriptionUrl, providerMinutes, pullMinutes: me.pullMinutes,
         direct: keys.direct, proxy: keys.proxy, sync: keys.sync })
@@ -463,7 +492,7 @@ byId('import-shadow-nodes').onclick = () => providerAction('nodes')
 byId('import-shadow-rules').onclick = () => providerAction('rules')
 byId('import-shadow-sync').onclick = () => providerAction('sync')
 function keyAction(action) {
-  if (!keys) return keyDialog(action)
+  if (!keys) return requestKeys(action)
   if (action === 'import-sync') return providerAction('sync')
   if (action === 'config' || action === 'rules') return providerAction(action)
   if (action === 'download') {
@@ -489,6 +518,11 @@ submit('key-form', async () => {
   }
   byId('key-password').value = ''
   notice('key-error')
+  if (action.startsWith('feed-')) {
+    await feeds.execute(action.slice(5), body.password)
+    if (ticket === disclosure) closeDialog()
+    return
+  }
   let result
   try {
     result = await api(rotate ? 'rotate' : 'keys', body)
@@ -505,14 +539,19 @@ submit('key-form', async () => {
     history.replaceState(null, '', '#subscriptions')
     navigate('subscriptions')
   }
+  useKeys(result, action, rotate)
+}, 'key-error')
+
+function useKeys(result, action, rotate) {
   keys = result
+  byId('advanced-import').open = true
   for (const [name, input] of Object.entries(secretFields)) byId(input).value = keys[name] || ''
   text('unlock-keys', '隐藏密钥')
   show('keys-panel', true)
   if (rotate) notify('轮换完成。请将新密钥和订阅地址更新到对应设备。')
   if (action === 'unlock' || rotate) byId('keys-panel').scrollIntoView({ block: 'nearest' })
   else keyAction(action)
-}, 'key-error')
+}
 
 function element(tag, content, className) {
   const node = document.createElement(tag)

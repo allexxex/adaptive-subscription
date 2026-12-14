@@ -1,3 +1,4 @@
+import { feedRoute, inspectSource } from './feeds.mjs'
 import { assets } from './assets.mjs'
 import { ADMIN, accountObject, badInput, bodyText, directory, error, forbidden, hasMaster, hash,
   legacyPair, limited, sessionOf, tokenOwner, unauthorized, unavailable, usernamePattern } from './security.mjs'
@@ -6,10 +7,10 @@ export { RuleOrigin } from './account.mjs'
 export { AccountDirectory } from './directory.mjs'
 
 const permitted = new Set(['session', 'bootstrap', 'login', 'accept', 'me', 'logout', 'settings', 'keys',
-  'rotate', 'password', 'revoke', 'users', 'invite', 'access'])
+  'feed', 'rotate', 'password', 'revoke', 'users', 'invite', 'access'])
 const unauthenticated = new Set(['bootstrap', 'login', 'accept'])
 const readOnly = new Set(['session', 'me', 'users'])
-const limits = new Map([['login', 20], ['bootstrap', 10], ['accept', 20], ['keys', 40], ['rotate', 25], ['password', 12], ['invite', 24]])
+const limits = new Map([['login', 20], ['bootstrap', 10], ['accept', 20], ['keys', 40], ['feed', 40], ['rotate', 25], ['password', 12], ['invite', 24]])
 const missing = () => new Response(null, { status: 404 })
 
 async function web(request, env, url) {
@@ -27,7 +28,7 @@ async function web(request, env, url) {
       return error(415, '请发送 JSON 请求')
     }
     try {
-      const text = await bodyText(request, 8192)
+      const text = await bodyText(request, action === 'feed' ? 12288 : 8192)
       if (text === null) return error(413, '输入超过长度上限')
       b = JSON.parse(text)
       if (!b || typeof b !== 'object' || Array.isArray(b)) return badInput()
@@ -48,7 +49,19 @@ async function web(request, env, url) {
   }
   if (action === 'bootstrap') id = ADMIN
   const meta = { id, origin: url.origin, session: session?.digest || '', csrf: request.headers.get('X-CSRF-Token') || '' }
-  return accountObject(env, id).web(action, meta, b)
+  const account = accountObject(env, id)
+  if (action === 'feed' && b.op === 'save') {
+    // Authenticate before any network request. Check again at commit, including
+    // changes to the source or its capability while the provider was loading.
+    const allowed = await account.web(action, meta, b)
+    if (!allowed.ok) return allowed
+    meta.guard = (await allowed.json()).guard
+    delete b.password
+    const result = await inspectSource(b.source, url.origin)
+    if (result instanceof Response) return result
+    meta.counts = result
+  }
+  return account.web(action, meta, b)
 }
 
 async function serveRules(request, env, url) {
@@ -82,6 +95,7 @@ async function serveRules(request, env, url) {
 async function route(request, env) {
   const url = new URL(request.url)
   if (url.protocol !== 'https:' && !(url.protocol === 'http:' && ['127.0.0.1', '[::1]'].includes(url.hostname))) return forbidden()
+  if (url.pathname.startsWith('/f/')) return feedRoute(request, env, url, accountObject)
   if (url.pathname.startsWith('/api/')) return web(request, env, url)
   if (url.pathname === '/v1/rules' || url.pathname === '/v1/rules/confirm' || url.pathname.startsWith('/s/')) return serveRules(request, env, url)
   const asset = assets.get(url.pathname)

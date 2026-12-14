@@ -1,6 +1,6 @@
 {
   "name": "adaptive-subscription",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
   "license": "GPL-3.0-only",
   "type": "module",
@@ -17,5 +17,9 @@
   },
   "devDependencies": {
     "wrangler": "4.173.1"
+  },
+  "dependencies": {
+    "qrcode-generator": "2.0.4",
+    "yaml": "2.9.1"
   }
 }

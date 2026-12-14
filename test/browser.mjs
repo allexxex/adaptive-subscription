@@ -38,6 +38,7 @@ try {
     viewport: desktop, timezoneId: "UTC", acceptDownloads: true, serviceWorkers: "block", ignoreHTTPSErrors: true,
   });
   let blocked = 0, pageErrors = 0, requests = 0;
+  let passwordChecks = 0, sessionChecks = 0, expireNextCheck = false;
   await context.route("**/*", async (route) => {
     const req = route.request();
     const data = [req.url(), req.postData(), ...Object.values(req.headers())];
@@ -47,6 +48,23 @@ try {
       return route.abort();
     }
     requests++;
+    if (new URL(req.url()).pathname === "/api/keys" && req.method() === "POST") {
+      const body = req.postDataJSON();
+      if (Object.hasOwn(body, "password")) {
+        passwordChecks++;
+      } else {
+        sessionChecks++;
+        // Simulate a grant expiring while the tab is open. The separate
+        // Worker integration test covers real SQL expiry and session binding.
+        if (expireNextCheck) {
+          expireNextCheck = false;
+          return route.fulfill({
+            status: 403, headers: { "Cache-Control": "no-store" },
+            json: { code: "REAUTH_REQUIRED", error: "请再次验证当前密码" },
+          });
+        }
+      }
+    }
     return route.continue();
   });
   await context.addInitScript(() => {
@@ -85,7 +103,7 @@ try {
   async function masked() {
     assert.ok(await id("keys-panel").isHidden() && await id("invitation-result").isHidden());
     for (const field of ["read-key", "write-key", "direct-link", "proxy-link", "shadow-link", "sync-link",
-      "sync-shadow-link", "invitation-token", "provider-url"]) {
+      "sync-shadow-link", "invitation-token", "provider-url", "feed-source", "feed-url"]) {
       assert.ok(!(await id(field).inputValue()), "Private field retained its value");
     }
     assert.ok(await page.evaluate(() => !localStorage.length && !sessionStorage.length &&
@@ -109,12 +127,41 @@ try {
     await shown("view-overview");
     assert.equal(await id("account-name").textContent(), name);
   }
-  async function unlock(password) {
-    step = "unlock private subscriptions";
+  async function advanced() {
+    const details = id("advanced-import");
+    if (!await details.evaluate(node => node.open)) await details.locator(":scope > summary").click();
+    await shown("provider-url");
+  }
+  async function unlock() {
+    step = "reuse recent login and expand private subscriptions";
+    const before = passwordChecks, checks = sessionChecks;
     await id("unlock-keys").click();
-    await fill("key-password", password);
-    await id("key-submit").click();
     await shown("keys-panel");
+    assert.ok(await id("key-dialog").isHidden());
+    assert.ok(await id("advanced-import").evaluate(node => node.open));
+    assert.equal(passwordChecks, before);
+    assert.equal(sessionChecks, checks + 1);
+  }
+  async function holdKeysUntilAccountSwitch() {
+    // Capture a successful response from the real local account, then pause
+    // delivery to the application. No key material leaves the browser.
+    await page.evaluate(() => {
+      const send = window.fetch;
+      window.fetch = async (...args) => {
+        const response = await send.apply(window, args);
+        if (new URL(response.url).pathname !== "/api/keys") return response;
+        window.fetch = send;
+        if (!response.ok) throw new Error("Missing session grant");
+        const body = await response.json();
+        response.json = async () => {
+          await new Promise(resolve => { window.resumePrivateResponse = resolve; });
+          return body;
+        };
+        return response;
+      };
+    });
+    await id("unlock-keys").click();
+    await page.waitForFunction(() => typeof window.resumePrivateResponse === "function");
   }
 
   await page.goto(origin.base);
@@ -132,12 +179,20 @@ try {
   assert.equal(await id("synced-at").textContent(), "待首次同步");
   await masked();
   await fit("overview", true);
+  await view("subscriptions");
+  await shown("feed-form");
+  assert.ok(!await id("advanced-import").evaluate(node => node.open));
+  await unlock();
   await view("preferences");
+  await masked();
   await fill("upload-minutes", "11");
   await fill("pull-minutes", "17");
   await submit("preferences");
   await page.waitForFunction(() => document.getElementById("pull-summary").textContent.includes("17"));
   await fit("preferences");
+  await view("subscriptions");
+  await unlock();
+  assert.equal(await id("download-interval").textContent(), "17 分钟");
   await view("admin");
   step = "one-time invitation";
   await fill("invite-username", username);
@@ -167,11 +222,13 @@ try {
   assert.equal(await id("sync-user-id").textContent(), memberUid);
   assert.ok(await id("admin-nav").isHidden());
   step = "discover original subscription import and independent member clocks";
-  await page.getByRole("link", { name: /导入原机场订阅/ }).click();
-  await page.getByRole("heading", { name: "导入原机场订阅", exact: true }).waitFor({ state: "visible" });
+  await id("view-overview").getByRole("link", { name: /我的订阅.*二维码/ }).click();
+  await shown("view-subscriptions");
+  assert.equal(await id("subscriptions-title").textContent(), "我的订阅");
+  await shown("feed-form");
+  assert.equal(await id("feed-form-title").textContent(), "导入机场订阅");
   assert.equal(await id("download-interval").textContent(), "60 分钟");
-  await id("view-subscriptions").getByRole("link", { name: "周期偏好" }).click();
-  await shown("view-preferences");
+  await view("preferences");
   assert.equal(await id("upload-minutes").inputValue(), "5");
   assert.equal(await id("pull-minutes").inputValue(), "60");
   await fill("upload-minutes", "7");
@@ -186,11 +243,12 @@ try {
   await view("subscriptions");
   assert.equal(await id("download-interval").textContent(), "29 分钟");
   await masked();
-  step = "copy independent Shadowrocket status subscription after password verification";
+  step = "copy independent Shadowrocket status subscription without retyping password";
+  await advanced();
   await page.locator('[data-link-copy="syncShadow"]').click();
-  await fill("key-password", member);
-  await id("key-submit").click();
   await shown("keys-panel");
+  assert.ok(await id("key-dialog").isHidden());
+  assert.equal(passwordChecks, 0);
   const memberRead = await id("read-key").inputValue();
   assert.ok(memberRead);
   assert.ok(await page.evaluate(() => navigator.clipboard.readText()) === origin.base + "/s/" + memberRead + "/sync.txt");
@@ -198,6 +256,9 @@ try {
   await view("security");
   await masked();
   await fit("security");
+  step = "hold member keys until after admin login";
+  await view("subscriptions");
+  await holdKeysUntilAccountSwitch();
   await logout();
 
   await login("admin", admin);
@@ -205,10 +266,18 @@ try {
   assert.ok((await id("upload-summary").textContent()).includes("11"));
   assert.ok((await id("pull-summary").textContent()).includes("17"));
   await view("subscriptions");
+  step = "late member response cannot populate the newly logged-in admin account";
+  await page.evaluate(async () => {
+    window.resumePrivateResponse();
+    delete window.resumePrivateResponse;
+    await new Promise(requestAnimationFrame);
+  });
+  await page.waitForFunction(() => !document.getElementById("unlock-keys").disabled);
   await masked();
+  assert.ok(await id("key-dialog").isHidden());
   assert.equal(await id("download-interval").textContent(), "17 分钟");
   await fit("import", true);
-  await unlock(admin);
+  await unlock();
   const read = await id("read-key").inputValue(), write = await id("write-key").inputValue();
   assert.ok(read && write && new Set([memberRead, read, write]).size === 3);
   for (const [key, field, file] of [
@@ -250,9 +319,11 @@ try {
   await id("hide-keys").click();
   await masked();
 
-  // Repeat the download from the locked state. Only the password can leave
-  // the page, and only for the same-origin verification request.
-  step = "locked original subscription import";
+  // Local validation precedes any request for keys. In particular, the
+  // original provider URL must never leave this advanced, local export flow.
+  step = "validation before requesting private links";
+  await advanced();
+  const checksBeforeInvalid = sessionChecks;
   await fill("provider-url", provider + "x".repeat(8193));
   await id("download-config").click();
   assert.ok((await id("import-notice").textContent()).includes("8192"));
@@ -261,12 +332,31 @@ try {
   await id("download-config").click();
   await shown("import-notice");
   assert.ok(await id("key-dialog").isHidden());
+  assert.equal(sessionChecks, checksBeforeInvalid);
+  step = "one explicit password check on expiry resumes the requested download";
+  expireNextCheck = true;
   await fill("provider-url", provider);
   await id("download-config").click();
+  await shown("key-dialog");
+  assert.equal(expireNextCheck, false);
+  assert.equal(passwordChecks, 0);
   await fill("key-password", admin);
   const [second] = await Promise.all([page.waitForEvent("download"), id("key-submit").click()]);
   assert.ok(await readFile(await second.path(), "utf8") === yaml);
   await second.delete();
+  assert.equal(passwordChecks, 1);
+  assert.ok(await id("key-dialog").isHidden());
+  assert.ok(!(await id("key-password").inputValue()));
+  step = "subsequent export uses the renewed session";
+  await id("hide-keys").click();
+  await masked();
+  await advanced();
+  await fill("provider-url", provider);
+  const [third] = await Promise.all([page.waitForEvent("download"), id("download-config").click()]);
+  assert.ok(await readFile(await third.path(), "utf8") === yaml);
+  await third.delete();
+  assert.equal(passwordChecks, 1);
+  assert.ok(await id("key-dialog").isHidden());
   await view("overview");
   await masked();
 
@@ -302,6 +392,7 @@ try {
   assert.ok(await id("revoke-rules").isDisabled());
   step = "rotate read key";
   await id("rotate-keys").click();
+  await shown("key-dialog");
   await id("rotation-confirm").check();
   await fill("key-password", admin);
   await id("key-submit").click();
@@ -321,7 +412,7 @@ try {
   await masked();
   assert.equal(blocked, 0, "Unexpected external or private request");
   assert.equal(pageErrors, 0, "Uncaught page exception");
-  console.log("PASS isolated Edge UI, member UIDs, Beijing sync time, status links, account switch, preferences, private YAML, cleared credentials, 1360px and 390px");
+  console.log("PASS isolated Edge UI, member UIDs, Beijing sync time, login reuse, one expiry prompt, delayed account switch, preferences, private YAML, rotation, cleared credentials, 1360px and 390px");
 } catch (error) {
   // Browser diagnostics may quote the contents of a form field.
   const line = /browser\.mjs:(\d+:\d+)/.exec(error.stack)?.[1] || "unknown";

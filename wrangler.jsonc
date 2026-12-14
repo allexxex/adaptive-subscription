@@ -35,7 +35,8 @@
     }
   ],
   "compatibility_flags": [
-    "nodejs_compat"
+    "nodejs_compat",
+    "global_fetch_strictly_public"
   ],
   "rules": [
     {
@@ -43,7 +44,8 @@
       "globs": [
         "**/*.html",
         "**/*.css",
-        "**/web/*.js"
+        "**/web/*.js",
+        "**/qrcode-generator/dist/qrcode.mjs"
       ],
       "fallthrough": true
     }

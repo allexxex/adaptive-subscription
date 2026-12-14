@@ -6,12 +6,15 @@ import {
 } from './security.mjs'
 import { Snapshots } from './snapshots.mjs'
 import { syncUserId } from './sync.mjs'
+import { feedAction, serveFeed } from './feeds.mjs'
 
 const SESSION_LIMIT = 8
+const RECENT_AUTH_MS = 30 * 60 * 1000
 const MAX_ERRORS = 6
 const LOCK_MS = 10 * 60 * 1000
 const rejected = () => error(401, '账号或验证信息不正确')
 const passwordError = () => error(403, '当前密码不正确')
+const reauthRequired = () => Response.json({ error: '请再次验证当前密码', code: 'REAUTH_REQUIRED' }, { status: 403 })
 const minuteRange = (n, limit) => Number.isInteger(n) && n > 0 && n <= limit
 
 function keyResponse(env, a, origin) {
@@ -48,6 +51,9 @@ export class RuleOrigin extends DurableObject {
     this.sql = ctx.storage.sql
     this.sql.exec('CREATE TABLE IF NOT EXISTS profile (id INTEGER PRIMARY KEY CHECK(id=1), body TEXT NOT NULL)')
     this.sql.exec('CREATE TABLE IF NOT EXISTS sessions (digest TEXT PRIMARY KEY, expires INTEGER NOT NULL)')
+    // A separate table keeps old sessions valid across upgrades, without
+    // granting access to secrets until that session proves its password.
+    this.sql.exec('CREATE TABLE IF NOT EXISTS recent_auth (digest TEXT PRIMARY KEY, expires INTEGER NOT NULL)')
     this.snapshots = new Snapshots(this)
   }
 
@@ -104,6 +110,7 @@ export class RuleOrigin extends DurableObject {
       a.epoch++
       delete a.invite
       delete a.expiry
+      this.sql.exec('DELETE FROM recent_auth')
       this.sql.exec('DELETE FROM sessions')
       this.save(a)
       return ok()
@@ -115,7 +122,10 @@ export class RuleOrigin extends DurableObject {
     const now = Date.now()
     this.sql.exec('DELETE FROM sessions WHERE expires<=?', now)
     this.sql.exec('DELETE FROM sessions WHERE digest IN (SELECT digest FROM sessions ORDER BY expires DESC LIMIT -1 OFFSET ?)', SESSION_LIMIT - 1)
-    this.sql.exec('INSERT INTO sessions VALUES(?,?)', hash(raw), now + SESSION_SECONDS * 1000)
+    this.sql.exec('DELETE FROM recent_auth WHERE digest NOT IN (SELECT digest FROM sessions)')
+    const digest = hash(raw)
+    this.sql.exec('INSERT INTO sessions VALUES(?,?)', digest, now + SESSION_SECONDS * 1000)
+    this.rememberPasswordCheck(digest)
     a.failures = a.until = 0
     this.save(a)
     return Response.json({ ok: true }, { headers: { 'Set-Cookie': sessionCookie(origin, raw) } })
@@ -127,6 +137,18 @@ export class RuleOrigin extends DurableObject {
   }
 
   csrf(meta) { return sign(this.env, 'csrf', meta.session) }
+
+  // Only a successful password check can renew this deadline. Reusing it,
+  // saving preferences or polling for status never extends either lifetime.
+  rememberPasswordCheck(digest) {
+    this.sql.exec('INSERT OR REPLACE INTO recent_auth SELECT digest, min(expires, ?) FROM sessions WHERE digest=?',
+      Date.now() + RECENT_AUTH_MS, digest)
+  }
+
+  recentUntil(digest) {
+    const [row] = this.sql.exec('SELECT expires FROM recent_auth WHERE digest=? AND expires>?', digest, Date.now()).toArray()
+    return row ? new Date(row.expires).toISOString() : ''
+  }
 
   fail(a, response) {
     if (a.until <= Date.now()) { a.failures = 0; a.until = Date.now() + LOCK_MS }
@@ -185,12 +207,14 @@ export class RuleOrigin extends DurableObject {
     const csrf = this.csrf(meta)
     if (action === 'me') {
       return Response.json({ username: a.username, id: a.id, role: a.id === ADMIN ? 'admin' : 'user',
-        csrf, syncUserId: syncUserId(a.id), uploadMinutes: a.upload, pullMinutes: a.pull, ...this.snapshots.status(),
+        csrf, reauthUntil: this.recentUntil(meta.session), syncUserId: syncUserId(a.id),
+        uploadMinutes: a.upload, pullMinutes: a.pull, ...this.snapshots.status(),
         legacyRead: a.read === 'legacy', legacyWrite: a.write === 'legacy' })
     }
     if (action !== 'users' && !equal(meta.csrf, csrf)) return forbidden()
     if (['invite', 'access', 'users'].includes(action)) return a.id === ADMIN ? null : forbidden()
     if (action === 'logout') {
+      this.sql.exec('DELETE FROM recent_auth WHERE digest=?', meta.session)
       this.sql.exec('DELETE FROM sessions WHERE digest=?', meta.session)
       return Response.json({ ok: true }, { headers: { 'Set-Cookie': sessionCookie(meta.origin) } })
     }
@@ -205,13 +229,23 @@ export class RuleOrigin extends DurableObject {
       if (!fields(b, 'version') || typeof b.version !== 'string' || !/^[1-9][0-9]{0,19}$/.test(b.version)) return badInput()
       return this.snapshots.revoke(b.version) ? ok() : error(409, '版本已变化或无法继续递增，请刷新后重试')
     }
-    if (!['keys', 'rotate', 'password'].includes(action)) return badInput()
-    if (action === 'keys' && !fields(b, 'password') ||
+    if (!['keys', 'feed', 'rotate', 'password'].includes(action)) return badInput()
+    if (action === 'keys' && !fields(b) && !fields(b, 'password') ||
         action === 'rotate' && (!fields(b, 'password', 'kind') || !['read', 'write', 'both'].includes(b.kind)) ||
         action === 'password' && (!fields(b, 'password', 'newPassword') || !validPassword(b.newPassword) || b.newPassword === b.password)) return badInput()
     const blocked = this.blocked(a)
     if (blocked) return blocked
-    if (!passwordMatches(b.password, a.verifier)) return this.fail(a, passwordError())
+    if (!Object.hasOwn(b, 'password')) {
+      const highRisk = action === 'feed' && ['delete', 'renew'].includes(b.op)
+      if (highRisk || !this.recentUntil(meta.session)) return reauthRequired()
+      if (action === 'feed') return feedAction(this, a, meta, b)
+      return keyResponse(this.env, a, meta.origin)
+    }
+    if (!passwordMatches(b.password, a.verifier)) {
+      this.sql.exec('DELETE FROM recent_auth WHERE digest=?', meta.session)
+      return this.fail(a, passwordError())
+    }
+    delete b.password
     const replacement = action === 'password' ? passwordRecord(b.newPassword) : null
     const live = this.account()
     if (!this.sessionValid(live, meta) || live.epoch !== a.epoch || live.verifier.digest !== a.verifier.digest) return unauthorized()
@@ -219,17 +253,22 @@ export class RuleOrigin extends DurableObject {
     if (action === 'password') {
       live.verifier = replacement
       live.epoch++
+      this.sql.exec('DELETE FROM recent_auth')
       this.sql.exec('DELETE FROM sessions')
       this.save(live)
       return Response.json({ ok: true }, { headers: { 'Set-Cookie': sessionCookie(meta.origin) } })
     }
     if (action === 'rotate') {
+      // Other sessions must verify again before they can see the new keys.
+      this.sql.exec('DELETE FROM recent_auth')
       for (const kind of ['read', 'write']) {
         if (b.kind === 'both' || b.kind === kind) live[kind] = random()
       }
       live.epoch++
     }
+    this.rememberPasswordCheck(meta.session)
     this.save(live)
+    if (action === 'feed') return feedAction(this, live, meta, b)
     return keyResponse(this.env, live, meta.origin)
   }
 
@@ -267,6 +306,7 @@ export class RuleOrigin extends DurableObject {
   }
 
   fetch(request) {
+    if (new URL(request.url).pathname === '/feed') return serveFeed(this, request)
     const h = request.headers
     return this.snapshots.serve(request, h.get('X-Account'), new URL(request.url).pathname.slice(1),
       h.get('X-Proof'), h.get('X-Rule-Origin'))

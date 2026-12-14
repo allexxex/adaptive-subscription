@@ -76,9 +76,11 @@ export class LocalOrigin {
     this.child = null;
   }
 
-  async configure({ legacy = false } = {}) {
+  async configure({ legacy = false, providerFixture = false } = {}) {
     assert.equal(this.child, null, "Configuration may only change while the local worker is stopped");
     const config = JSON.parse(await readFile(path.join(this.root, "wrangler.jsonc"), "utf8"));
+    assert.ok(!(legacy && providerFixture));
+    if (providerFixture) config.main = "test/fixtures/provider-worker.mjs";
     config.main = path.resolve(this.root, legacy ? "test/fixtures/v1.mjs" : config.main);
     if (legacy) {
       config.durable_objects = { bindings: [{ name: "RULE_ORIGIN", class_name: "RuleOrigin" }] };
@@ -103,8 +105,8 @@ export class LocalOrigin {
     await writeFile(path.join(this.workdir, ".dev.vars"), values, { mode: 0o600 });
   }
 
-  async initialize({ legacy = false } = {}) {
-    await this.configure({ legacy });
+  async initialize({ legacy = false, providerFixture = false } = {}) {
+    await this.configure({ legacy, providerFixture });
     await this.secrets({ accounts: !legacy });
     await mkdir(path.join(this.workdir, "home"), { mode: 0o700 });
     this.port = await availablePort();

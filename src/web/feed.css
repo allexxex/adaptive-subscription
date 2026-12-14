@@ -1,0 +1,61 @@
+.format-tabs {
+  display: grid;
+  grid-template-columns: 1fr .85fr 1.3fr 1fr;
+  gap: 4px;
+  padding: 5px;
+  border-radius: 12px;
+  background: #f0f3fa;
+}
+.format-tabs button {
+  padding: 11px 5px;
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 600;
+  border: 0;
+  background: transparent;
+  border-radius: 9px;
+}
+.format-tabs button:hover { color: var(--blue); }
+.format-tabs button[aria-pressed=true], #shadow-tabs button[aria-pressed=true] {
+  background: white;
+  color: var(--blue);
+  box-shadow: 0 1px 6px #1e315d1a;
+}
+#shadow-tabs { margin-bottom: 14px; }
+#shadow-tabs button[aria-pressed=true] { border-color: #658af9; }
+.feed-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(200px, 29%);
+  align-items: center;
+  gap: clamp(18px, 4vw, 50px);
+  margin: 25px 0 20px;
+}
+.feed-card figure { margin: 0; text-align: center; }
+.feed-card figcaption { font-size: 12px; font-weight: 600; color: var(--muted); margin-top: 8px; }
+#feed-qr { width: min(100%, 254px); height: auto; border: 1px solid var(--line); border-radius: 12px; image-rendering: pixelated; }
+.feed-info > p { margin: 10px 0 0; }
+#feed-tip { margin-top: 18px; }
+#feed-url { font-family: Consolas, monospace; font-size: 13px; color: #35476b; }
+#feed-counts { color: #236e5e; font-weight: 600; }
+#feed-counts.partial { color: #924808; }
+.feed-warning { color: #705122; background: #fff8e9; padding: 11px 16px; border-radius: 10px; margin-bottom: 0; }
+.feed-tools { border-top: 1px solid var(--line); margin: 18px 0 0; padding-top: 16px; }
+summary { cursor: pointer; font-size: 14px; color: var(--muted); font-weight: 600; }
+summary:hover { color: var(--blue); }
+details[open] > summary { margin-bottom: 16px; }
+#feed-delete { color: #ac2e33; }
+#advanced-import { margin: 24px 0; }
+#feed-minutes { max-width: 240px; }
+#feed-form .feed-tools { margin: 0 0 18px; border: 0; padding: 0; }
+#feed-submit[aria-busy=true] { font-size: 0; }
+#feed-submit[aria-busy=true]::after { content: '正在读取机场订阅…'; font-size: 14px; }
+@media (max-width: 760px) {
+  .feed-card { grid-template-columns: minmax(0,1fr); gap: 16px; margin-top: 18px; }
+  .feed-card figure { grid-row: 1; }
+  #feed-qr { width: min(100%, 220px); }
+  .format-tabs { grid-template-columns: 1fr 1fr; }
+  #feed-panel .button-row { flex-wrap: wrap; }
+  #feed-panel .button { padding-left: 10px; padding-right: 10px; }
+  #feed-panel .section-heading { align-items: flex-start; }
+  #feed-panel .section-heading .button { flex: none; width: auto; }
+}

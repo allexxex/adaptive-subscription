@@ -7,6 +7,7 @@
   <meta name="referrer" content="no-referrer">
   <title>自适应订阅 · 私有规则工作台</title>
   <link rel="stylesheet" href="/app.css">
+  <link rel="stylesheet" href="/feed.css">
   <script type="module" src="/app.js"></script>
 </head>
 <body>
@@ -14,7 +15,7 @@
   <div id="auth-shell" class="auth-shell">
     <section class="auth-story" aria-labelledby="welcome-title">
       <a class="brand" href="#login"><svg class="brand-symbol" viewBox="0 0 48 48" aria-hidden="true"><path class="brand-path" d="M10 35V24c0-7 5-12 12-12h15M10 35h12c8 0 15-7 15-15v-8"/><circle cx="10" cy="35" r="5"/><circle class="brand-accent" cx="37" cy="12" r="5"/></svg><span>自适应订阅<small>ADAPTIVE SUBSCRIPTION</small></span></a>
-      <div class="story-content"><p class="eyebrow">ONE ACCOUNT. YOUR OWN RULES.</p><h1 id="welcome-title">电脑学会的分流规则，<br>其他设备也能用。</h1><p>将自适应分流的学习结果变成私有规则订阅。每个账号独立保存。你的设备沿用原机场，在直连和手选节点之间分流。</p><div class="route-art" aria-hidden="true"><div class="route-line route-line-one"></div><div class="route-line route-line-two"></div><span class="route-point origin-point">电脑学习</span><span class="route-point center-point"><svg viewBox="0 0 48 48"><path d="M10 35V24c0-7 5-12 12-12h15M10 35h12c8 0 15-7 15-15v-8"/><circle cx="10" cy="35" r="4"/><circle cx="37" cy="12" r="4"/></svg></span><span class="route-point direct-point">DIRECT</span><span class="route-point proxy-point">手选代理</span></div><div class="story-benefits"><span>独立账号空间</span><span>私有订阅密钥</span><span>兼容多种客户端</span></div></div>
+      <div class="story-content"><p class="eyebrow">ONE ACCOUNT. YOUR OWN RULES.</p><h1 id="welcome-title">电脑学会的分流规则，<br>其他设备也能用。</h1><p>导入机场订阅，把电脑学会的规则同步给其他设备。复制链接或扫码导入 Clash、Shadowrocket 和 sing-box。</p><div class="route-art" aria-hidden="true"><div class="route-line route-line-one"></div><div class="route-line route-line-two"></div><span class="route-point origin-point">电脑学习</span><span class="route-point center-point"><svg viewBox="0 0 48 48"><path d="M10 35V24c0-7 5-12 12-12h15M10 35h12c8 0 15-7 15-15v-8"/><circle cx="10" cy="35" r="4"/><circle cx="37" cy="12" r="4"/></svg></span><span class="route-point direct-point">DIRECT</span><span class="route-point proxy-point">手选代理</span></div><div class="story-benefits"><span>独立账号空间</span><span>私有订阅密钥</span><span>兼容多种客户端</span></div></div>
       <p class="story-foot">规则在网站保存，学习仍由你的桌面 Clash 完成。</p>
     </section>
     <main id="auth-main" class="auth-main">
@@ -56,7 +57,7 @@
     <aside class="sidebar">
       <a class="brand" href="#overview"><svg class="brand-symbol" viewBox="0 0 48 48" aria-hidden="true"><path class="brand-path" d="M10 35V24c0-7 5-12 12-12h15M10 35h12c8 0 15-7 15-15v-8"/><circle cx="10" cy="35" r="5"/><circle class="brand-accent" cx="37" cy="12" r="5"/></svg><span>自适应订阅<small>YOUR PRIVATE RULES</small></span></a>
       <p class="nav-label">工作空间</p>
-      <nav aria-label="工作台导航"><a href="#overview" data-view="overview" aria-current="page"><span aria-hidden="true">◫</span>概览</a><a href="#subscriptions" data-view="subscriptions"><span aria-hidden="true">↗</span>规则订阅</a><a href="#preferences" data-view="preferences"><span aria-hidden="true">⇄</span>周期偏好</a><a href="#security" data-view="security"><span aria-hidden="true">◇</span>账号安全</a><a href="#admin" data-view="admin" id="admin-nav" hidden><span aria-hidden="true">⊞</span>成员管理</a></nav>
+      <nav aria-label="工作台导航"><a href="#overview" data-view="overview" aria-current="page"><span aria-hidden="true">◫</span>概览</a><a href="#subscriptions" data-view="subscriptions"><span aria-hidden="true">↗</span>我的订阅</a><a href="#preferences" data-view="preferences"><span aria-hidden="true">⇄</span>周期偏好</a><a href="#security" data-view="security"><span aria-hidden="true">◇</span>账号安全</a><a href="#admin" data-view="admin" id="admin-nav" hidden><span aria-hidden="true">⊞</span>成员管理</a></nav>
       <div class="sidebar-bottom"><span class="privacy-dot" aria-hidden="true"></span><strong>仅当前账号</strong><p>规则、密钥和发布状态独立保存。管理员也不能查看其他账号的密钥。</p></div>
     </aside>
     <div class="workspace">
@@ -65,7 +66,7 @@
         <div id="notice" class="notice" role="status" aria-live="polite" hidden></div>
         <div id="connection-notice" class="notice error" role="alert" hidden></div>
         <section id="view-overview" class="view" aria-labelledby="overview-title">
-          <div class="page-heading"><div><p class="eyebrow">A CLEAR VIEW OF YOUR RULES</p><h1 id="overview-title">规则发布概览</h1><p class="muted">这里保存的是电脑上传的结果，不会替你切换代理节点。</p></div><button id="refresh-account" class="button secondary" type="button">刷新状态</button></div>
+          <div class="page-heading"><div><p class="eyebrow">A CLEAR VIEW OF YOUR RULES</p><h1 id="overview-title">规则发布概览</h1><p class="muted">这里保存的是电脑上传的结果，不会替你切换代理节点。</p></div><div class="button-row"><a class="button primary" href="#subscriptions">我的订阅与二维码</a><button id="refresh-account" class="button secondary" type="button">刷新状态</button></div></div>
           <div class="sync-strip">
             <div><span>同步用户 ID</span><strong class="sync-uid" id="sync-user-id">—</strong></div>
             <div><span>最近同步成功 · 北京时间</span><strong id="synced-at">—</strong></div>
@@ -73,19 +74,69 @@
           </div>
           <div class="metrics"><article class="metric"><span class="metric-label">发布状态</span><strong id="publication-state">正在读取</strong><span id="publication-detail" class="muted"></span></article><article class="metric"><span class="metric-label">当前规则数</span><strong id="rule-count">—</strong><span class="muted">来自最近成功上传的快照</span></article><article class="metric"><span class="metric-label">规则内容更新</span><strong id="updated-date" class="metric-date">—</strong><span id="updated-time" class="muted"></span></article></div>
           <article class="panel workflow-panel"><div class="section-heading"><div><p class="eyebrow">DESKTOP → WEBSITE → YOUR DEVICES</p><h2>将电脑学到的规则同步给其他设备</h2></div><span class="tag blue">规则长期保存</span></div><div class="workflow"><div class="workflow-step"><span class="step-number">01</span><h3>电脑完成学习</h3><p>在改版 Clash 自适应模式中明确手选一个节点，产生真实连接。</p></div><div class="workflow-step"><span class="step-number">02</span><h3>上传到你的账号</h3><p>将网站地址与本账号读写密钥填入桌面发布设置，确认适用环境。</p></div><div class="workflow-step"><span class="step-number">03</span><h3>其他设备拉取规则</h3><p>设备只在直连与手选代理间分流，按客户端自己的周期更新。</p></div></div></article>
-          <div class="two-column"><article class="panel"><div class="section-heading"><h2>连接桌面发布器</h2><span class="tag">本账号</span></div><label class="field">网站基址<div class="input-action"><input id="site-base" readonly spellcheck="false"><button id="copy-site" class="button secondary" type="button">复制</button></div></label><p class="help">在“规则订阅”中验证密码，取得读写密钥。把基址和两把密钥填入电脑发布器，授权当前环境，勾选“开启定时上传”并保存。电脑运行时，第一份规则也能自动同步，无需在网站上传文件。</p><a class="text-link" href="#subscriptions">导入原机场订阅与获取密钥 →</a></article><article class="panel"><div class="section-heading"><h2>快照与环境</h2><span id="snapshot-badge" class="tag"></span></div><dl class="details"><div><dt>规则版本</dt><dd id="rule-version">—</dd></div><div><dt>已上传范围摘要</dt><dd id="scope-summary">—</dd></div><div><dt>电脑上传偏好</dt><dd id="upload-summary">—</dd></div><div><dt>规则拉取周期</dt><dd id="pull-summary">—</dd></div></dl><p class="help">范围摘要来自已上传快照，网站不会实时读取电脑网络。不要把自动直连结果直接套用到不适用的网络。</p></article></div>
+          <div class="two-column"><article class="panel"><div class="section-heading"><h2>连接桌面发布器</h2><span class="tag">本账号</span></div><label class="field">网站基址<div class="input-action"><input id="site-base" readonly spellcheck="false"><button id="copy-site" class="button secondary" type="button">复制</button></div></label><p class="help">在“我的订阅”中点击“查看桌面密钥”。把基址和两把密钥填入电脑发布器，授权当前环境，勾选“开启定时上传”并保存。电脑运行时，第一份规则也能自动同步，无需在网站上传文件。</p><a class="text-link" href="#subscriptions">导入原机场订阅与获取密钥 →</a></article><article class="panel"><div class="section-heading"><h2>快照与环境</h2><span id="snapshot-badge" class="tag"></span></div><dl class="details"><div><dt>规则版本</dt><dd id="rule-version">—</dd></div><div><dt>已上传范围摘要</dt><dd id="scope-summary">—</dd></div><div><dt>电脑上传偏好</dt><dd id="upload-summary">—</dd></div><div><dt>规则拉取周期</dt><dd id="pull-summary">—</dd></div></dl><p class="help">范围摘要来自已上传快照，网站不会实时读取电脑网络。不要把自动直连结果直接套用到不适用的网络。</p></article></div>
           <div id="legacy-notice" class="notice info" hidden>迁移的原始密钥在轮换前继续有效。请保留部署端的原密钥配置。</div>
         </section>
 
         <section id="view-subscriptions" class="view" aria-labelledby="subscriptions-title" hidden>
-          <div class="page-heading"><div><p class="eyebrow">PRIVATE SUBSCRIPTION LINKS</p><h1 id="subscriptions-title">规则订阅</h1><p class="muted">将规则链接添加到客户端，再手选已有节点。</p></div><button id="unlock-keys" class="button primary" type="button">验证密码并查看</button></div>
+          <div class="page-heading"><div><p class="eyebrow">PRIVATE SUBSCRIPTION</p><h1 id="subscriptions-title">我的订阅</h1><p class="muted">一条私有链接，随客户端更新机场节点和电脑学到的规则。</p></div><button id="unlock-keys" class="button secondary" type="button">查看桌面密钥</button></div>
+          <div id="feed-locked" class="panel" hidden><h2>订阅信息已隐藏</h2><p class="muted">验证后，30 分钟内查看订阅和桌面密钥无需再次输入密码。</p><button id="feed-unlock" type="button" class="button primary">查看我的订阅</button></div>
+          <div id="feed-loading" class="notice info" role="status" hidden>正在读取订阅…</div>
+          <article id="feed-panel" class="panel" hidden>
+            <div class="section-heading"><div><h2>私有订阅</h2><span class="help" id="feed-status"></span></div><button id="feed-hide" class="button secondary small" type="button">隐藏</button></div>
+            <div class="format-tabs" role="group" aria-label="订阅格式">
+              <button type="button" data-format="auto" aria-pressed="true">自动识别</button>
+              <button type="button" data-format="clash">Clash</button>
+              <button type="button" data-format="shadow">Shadowrocket</button>
+              <button type="button" data-format="sing">sing-box</button>
+            </div>
+            <div class="feed-card">
+              <div class="feed-info">
+                <div id="shadow-tabs" class="button-row" hidden>
+                  <button type="button" class="button secondary small" data-shadow="nodes">1　节点订阅</button>
+                  <button type="button" class="button secondary small" data-shadow="rules">2　远程规则</button>
+                </div>
+                <label class="field"><span id="feed-title">订阅地址</span><input id="feed-url" readonly autocomplete="off" spellcheck="false"></label>
+                <div class="button-row">
+                  <button id="copy-feed" class="button primary" type="button">复制订阅链接</button>
+                  <button id="save-qr" class="button secondary" type="button">保存二维码</button>
+                  <button id="open-feed" class="button secondary" type="button" hidden>在客户端打开</button>
+                </div>
+                <p id="feed-tip"></p>
+                <p class="help" id="feed-counts"></p>
+                <p class="help" id="feed-interval"></p>
+              </div>
+              <figure><canvas id="feed-qr" width="1" height="1" role="img" aria-label="当前订阅链接二维码"></canvas><figcaption id="qr-caption"></figcaption></figure>
+            </div>
+            <p class="feed-warning">链接和二维码可读取节点与规则，请勿分享。「仅展示」记录同步时间和用户 ID，不能用来联网。</p>
+            <details class="feed-tools"><summary>管理订阅</summary>
+              <p>更换机场后，已导入的私有链接仍然有效。重置链接或删除订阅会使旧链接立即失效，但不会清除电脑已上传的规则。</p>
+              <div class="button-row">
+                <button type="button" class="button secondary small" id="feed-edit">更换机场</button>
+                <button type="button" class="button secondary small" id="feed-renew">重置链接</button>
+                <button type="button" class="button secondary small" id="feed-delete">删除订阅</button>
+              </div>
+            </details>
+          </article>
+          <form id="feed-form" class="panel" autocomplete="off" hidden>
+            <h2 id="feed-form-title">导入机场订阅</h2>
+            <p class="muted">粘贴原订阅地址，生成可复制、可扫码的私有订阅。支持 Clash YAML、节点链接和 Base64。</p>
+            <label class="field">原机场订阅地址<input id="feed-source" type="password" inputmode="url" placeholder="https://…" spellcheck="false" autocomplete="off" autocapitalize="none" maxlength="8192" required></label>
+            <details class="feed-tools"><summary>更新设置</summary>
+              <label class="field">建议更新周期（分钟）<input id="feed-minutes" type="number" required min="1" max="43200" value="60"></label>
+              <p class="help">每次拉取都会读取最新节点与规则。部分客户端只识别整小时，具体周期请在客户端设置。</p>
+            </details>
+            <p class="muted">生成时，本站会读取并加密保存原地址，供设备更新时使用。若想让原地址只留在本机，可选下方的本地导出。</p>
+            <div class="button-row"><button class="button primary" id="feed-submit" type="submit">生成订阅</button><button class="button secondary" id="feed-cancel" type="button" hidden>取消</button></div>
+          </form>
+          <details id="advanced-import"><summary>本地导出、单独规则与桌面密钥</summary>
           <div class="notice info"><strong>链接就是读取凭据，请勿公开分享。</strong><p>规则包含访问域名。密钥验证失败 6 次会锁定 10 分钟；密钥内容不会写入浏览器本地存储。</p></div>
           <article class="panel import-panel" aria-labelledby="import-title">
             <div class="section-heading">
-              <div><p class="eyebrow">保留原机场 · 独立更新</p><h2 id="import-title">导入原机场订阅</h2></div>
+              <div><p class="eyebrow">保留原机场 · 独立更新</p><h2 id="import-title">仅在本机导出</h2></div>
               <span class="tag green">浏览器本地生成</span>
             </div>
-            <p>本页不向网站发送机场链接，也不代为下载节点。只粘贴你信任的服务商链接。导出的文件含机场凭据和本账号只读链接，请勿外发。</p>
+            <p>使用本地导出时，机场地址不会发送给本站。只粘贴你信任的服务商链接。导出的文件含机场凭据和本账号只读链接，请勿外发。</p>
             <div class="provider-inputs">
               <label class="field">原机场 HTTPS 订阅地址
                 <input id="provider-url" type="password" inputmode="url" autocomplete="off" spellcheck="false" autocapitalize="none" placeholder="粘贴服务商提供的订阅链接" aria-describedby="provider-help">
@@ -133,6 +184,7 @@
             <label class="field">Mihomo 状态订阅地址<input id="sync-link" readonly autocomplete="off" spellcheck="false"></label>
             <label class="field">Shadowrocket 状态订阅地址<input id="sync-shadow-link" readonly autocomplete="off" spellcheck="false"></label>
           </article>
+          </details>
         </section>
 
         <section id="view-preferences" class="view" aria-labelledby="preferences-title" hidden>
@@ -142,7 +194,7 @@
 
         <section id="view-security" class="view" aria-labelledby="security-title" hidden>
           <div class="page-heading"><div><p class="eyebrow">KEEP YOUR ACCESS PRIVATE</p><h1 id="security-title">账号安全</h1><p class="muted">登录密码、读取密钥与写入密钥分别管理。</p></div></div>
-          <article class="panel"><div class="section-heading"><div><h2>轮换订阅密钥</h2><p class="muted">需要验证当前密码。旧密钥会立即失效，请随后更新桌面与客户端配置。</p></div><button id="rotate-keys" class="button secondary" type="button">轮换密钥</button></div><p class="help">轮换读取密钥后，旧规则和状态订阅地址都会失效。请更新各设备的链接并在电脑发布器中填写新密钥。同步用户 ID 保持不变。轮换写入密钥后，旧桌面上传配置将无法继续上传。</p></article>
+          <article class="panel"><div class="section-heading"><div><h2>轮换订阅密钥</h2><p class="muted">需要验证当前密码。旧密钥会立即失效，请随后更新桌面与客户端配置。</p></div><button id="rotate-keys" class="button secondary" type="button">轮换密钥</button></div><p class="help">轮换读取密钥后，旧的整合订阅、规则和状态链接都会失效。请更新各设备的链接并在电脑发布器中填写新密钥。同步用户 ID 保持不变。轮换写入密钥后，旧桌面上传配置将无法继续上传。</p></article>
           <article class="panel narrow-panel"><h2>修改登录密码</h2><p class="muted">修改成功后，所有登录会话失效，需要重新登录。</p><form id="password-form"><label class="field">当前密码<input id="old-password" type="password" autocomplete="current-password" minlength="14" maxlength="256" required></label><label class="field">新密码<input id="new-password" type="password" autocomplete="new-password" minlength="14" maxlength="256" required placeholder="14–128 个字符，UTF-8 不超过 256 字节"></label><label class="field">再次输入新密码<input id="new-password-confirm" type="password" autocomplete="new-password" minlength="14" maxlength="256" required></label><button class="button primary" type="submit">修改密码并退出</button></form></article>
           <article class="panel danger-panel"><h2>撤回已上传的规则</h2><p>撤回会移除全部已上传的直连和代理规则，只保留内置的保护规则。<strong>先在桌面关闭定时上传</strong>，否则后续合法上传仍可能重新发布直连结果。</p><p class="muted">网站撤回成功后，每台客户端也需要更新规则。已经下载的旧规则不会从设备上自动消失。</p><label class="check-row"><input id="revoke-confirm" type="checkbox"><span>我已停止桌面定时上传，了解撤回后仍需让客户端更新</span></label><p id="revoke-hint" class="help"></p><button id="revoke-rules" class="button danger" type="button" disabled>撤回本账号的规则</button></article>
         </section>

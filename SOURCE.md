@@ -12,6 +12,9 @@
 | --- | --- |
 | [wrangler.jsonc](wrangler.jsonc) | Worker 入口、资源加载规则、两个 Durable Object 绑定与按序迁移 |
 | [src/index.mjs](src/index.mjs)、[src/assets.mjs](src/assets.mjs)、[src/web/](src/web/) | 同源路由、响应头、网页和静态资源 |
+| [src/feeds.mjs](src/feeds.mjs) | 验证公网来源，按账号用 AES-256-GCM 加密原地址，派生可撤销链接，并按 User-Agent 分发配置 |
+| [src/formats.mjs](src/formats.mjs)、[src/clash.mjs](src/clash.mjs) | 解析节点并按字段重新生成 Mihomo、Shadowrocket 与 sing-box 配置 |
+| [src/web/feed.js](src/web/feed.js) | 整合订阅界面，复制链接和本地二维码。依赖 qrcode-generator（Kazuhiko Arase，MIT），从锁定依赖提供同源脚本 |
 | [src/web/subscription.js](src/web/subscription.js) | 浏览器本地生成完整 Mihomo 配置和小火箭导入入口。原始机场地址不会提交给云端 |
 | [test/subscription.test.mjs](test/subscription.test.mjs)、[test/accounts.test.mjs](test/accounts.test.mjs) | 合成订阅、更新周期、凭据隔离、账户与旧数据迁移 |
 | [test/browser.mjs](test/browser.mjs) | 可选的本地 HTTPS 测试站点与隔离 Edge 界面验收 |
@@ -23,6 +26,10 @@
 | [test/local-origin.mjs](test/local-origin.mjs) | 使用临时目录、随机测试凭据、回环网络和本地 Wrangler 的测试工具 |
 
 ## 测试来源与复核
+
+**整合订阅。** `test/hosted-feed.test.mjs` 在一次性的回环 Worker 中加载 `test/fixtures/provider-worker.mjs` 作为模拟上游，生产入口不加载此文件。可将 `MIHOMO_BINARY` 与 `SING_BOX_BINARY` 指向本机的兼容内核，再运行 `npm test`。额外检查包括解析整合配置与使用本机回环入口模拟 sing-box 分流。测试不修改系统代理、DNS 或 TUN。格式样本均为合成数据。
+
+**扫码和复制。** 将 `CVA_PLAYWRIGHT` 和 `CVA_JSQR` 设为本机 playwright-core 和 jsqr 包的绝对路径，在装有 Edge 的 Windows 上运行 `node test/feed-browser.mjs`。用独立解码器逐个检查桌面和移动布局的二维码、下载图片及剪贴板地址，并确认已撤销的链接不可读取。用 `node test/browser.mjs` 复核登录、保存偏好、密钥、账号切换和本地导出。
 
 **同步状态。** 展示 ID 取 `SHA256("cva-sync-user-v1:" + account.id)` 的前 12 位大写十六进制字符。短 ID 仅供显示，不用于鉴权或对象寻址。每个现有对象按需增加单行 `confirmation` 表，以版本和摘要关联当前快照。新版本直接采用发布事务的 `publication.updated`。旧版 v1 缺失的时间不补写当前时间。确认只变更关联时间，不重新签名或改写快照。状态文件在读取鉴权后生成，ETag 根据实际返回字节计算。同一秒内重复确认可显示相同时间并返回相同 ETag。
 
